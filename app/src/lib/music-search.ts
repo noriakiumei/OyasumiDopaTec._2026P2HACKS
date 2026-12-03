@@ -57,7 +57,8 @@ async function loadSearch(query: string, key: string): Promise<SearchResult> {
     limit: "15",
   }).toString();
 
-  const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(8000) });
+  // Cloudflare forwards no-store as no-cache headers, which can bypass Apple's cached search results.
+  const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
   if (!response.ok) throw new Error("iTunes search failed", { cause: response.status });
 
   const { results } = itunesResults.parse(await response.json());

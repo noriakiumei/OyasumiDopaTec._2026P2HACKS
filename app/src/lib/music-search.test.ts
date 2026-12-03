@@ -39,11 +39,13 @@ describe("GET /api/search/music", () => {
       artworkUrl: song.artworkUrl100,
       previewUrl: song.previewUrl,
     }] });
-    const url = new URL(String(fetchSong.mock.calls[0][0]));
+    const [input, options] = fetchSong.mock.calls[0];
+    const url = new URL(String(input));
     expect(url.origin + url.pathname).toBe("https://itunes.apple.com/search");
     expect(url.searchParams.get("country")).toBe("JP");
     expect(url.searchParams.get("entity")).toBe("song");
     expect(url.searchParams.get("term")).toBe("試し の曲");
+    expect(options?.cache).toBeUndefined();
 
     const oneDay = 24 * 60 * 60 * 1000;
     vi.setSystemTime(Date.now() + oneDay - 1);
