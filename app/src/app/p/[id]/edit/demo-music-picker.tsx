@@ -38,7 +38,7 @@ export function DemoMusicPicker() {
       )}
       <MusicSearch
         selectedTrackIds={selected.map((track) => track.trackId)}
-        selectionFull={selected.length >= LIMITS.items}
+        remainingSlots={LIMITS.items - selected.length}
         onSelect={(track) => setSelected((tracks) => [...tracks, track])}
       />
     </div>

@@ -41,9 +41,14 @@ test("スマホの編集画面で曲を検索し、試聴して選べる", async
   await page.getByRole("button", { name: "もう一曲を停止" }).click();
   await expect(audio).not.toHaveAttribute("src");
 
+  await page.getByRole("button", { name: "試しの一曲を試聴" }).click();
   await page.getByRole("button", { name: "試しの一曲を選ぶ" }).click();
   const selected = page.getByRole("region", { name: "選んだ曲" });
   await expect(selected.getByText("試しの一曲")).toBeVisible();
+  await expect(page.getByRole("searchbox")).toHaveValue("");
+  await expect(page.getByRole("searchbox")).toBeFocused();
+  await expect(page.getByRole("button", { name: "もう一曲を選ぶ" })).toHaveCount(0);
+  await expect(audio).not.toHaveAttribute("src");
   await page.getByRole("button", { name: "試しの一曲を外す" }).click();
   await expect(selected).toHaveCount(0);
 });
@@ -87,14 +92,17 @@ test("タイトルのすぐ下に選んだ曲だけが5曲まで並ぶ", async (
 
   await page.goto("/p/demo/edit");
   await expect(page.getByRole("listitem")).toHaveCount(0);
-  await page.getByRole("searchbox").fill("試し");
+  const input = page.getByRole("searchbox");
   for (const track of tracks.slice(0, 5)) {
+    await input.fill(track.title);
     await page.getByRole("button", { name: `${track.title}を選ぶ` }).click();
+    await expect(input).toHaveValue("");
   }
 
   const selected = page.getByRole("region", { name: "選んだ曲" });
   await expect(page.locator("main > div + div > section").first()).toHaveAccessibleName("選んだ曲");
   await expect(selected.getByRole("listitem")).toHaveCount(5);
+  await input.fill("試しの曲 6");
   const sixth = page.getByRole("button", { name: "試しの曲 6を選ぶ" });
   await expect(sixth).toBeDisabled();
 

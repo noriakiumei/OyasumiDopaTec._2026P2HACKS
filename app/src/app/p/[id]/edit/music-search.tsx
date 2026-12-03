@@ -9,16 +9,17 @@ type SearchState = { query: string; tracks: MusicTrack[] } | { query: string; fa
 
 type Props = {
   selectedTrackIds: number[];
-  selectionFull: boolean;
+  remainingSlots: number;
   onSelect: (track: MusicTrack) => void;
 };
 
-export function MusicSearch({ selectedTrackIds, selectionFull, onSelect }: Props) {
+export function MusicSearch({ selectedTrackIds, remainingSlots, onSelect }: Props) {
   const [input, setInput] = useState("");
   const [search, setSearch] = useState<SearchState>();
   const [retry, setRetry] = useState(0);
   const [playingId, setPlayingId] = useState<number>();
   const [previewError, setPreviewError] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const query = input.trim().replace(/\s+/g, " ");
   const currentSearch = search?.query === query ? search : undefined;
@@ -57,6 +58,15 @@ export function MusicSearch({ selectedTrackIds, selectionFull, onSelect }: Props
     setPlayingId(undefined);
   }
 
+  function updateInput(nextInput: string) {
+    if (nextInput.trim().replace(/\s+/g, " ") !== query) {
+      stopPreview();
+      setSearch(undefined);
+      setPreviewError(false);
+    }
+    setInput(nextInput);
+  }
+
   function togglePreview(track: MusicTrack) {
     const audio = audioRef.current;
     if (!audio || !track.previewUrl) return;
@@ -85,18 +95,11 @@ export function MusicSearch({ selectedTrackIds, selectionFull, onSelect }: Props
       <label className="flex flex-col gap-2">
         <span className="text-sm text-muted">曲名・アーティスト名</span>
         <input
+          ref={inputRef}
           type="search"
           value={input}
           maxLength={MUSIC_QUERY_LIMIT}
-          onChange={(event) => {
-            const nextInput = event.target.value;
-            if (nextInput.trim().replace(/\s+/g, " ") !== query) {
-              stopPreview();
-              setSearch(undefined);
-              setPreviewError(false);
-            }
-            setInput(nextInput);
-          }}
+          onChange={(event) => updateInput(event.target.value)}
           className="rounded-xl border border-line bg-card px-4 py-3 text-base"
         />
       </label>
@@ -182,8 +185,12 @@ export function MusicSearch({ selectedTrackIds, selectionFull, onSelect }: Props
                     type="button"
                     className="min-h-11 rounded-full bg-ink px-4 font-bold text-paper disabled:opacity-50"
                     aria-label={`${track.title}を${selected ? "選択済み" : "選ぶ"}`}
-                    disabled={selected || selectionFull}
-                    onClick={() => onSelect(track)}
+                    disabled={selected || remainingSlots <= 0}
+                    onClick={() => {
+                      onSelect(track);
+                      updateInput("");
+                      if (remainingSlots > 1) inputRef.current?.focus();
+                    }}
                   >
                     {selected ? "選択済み" : "選ぶ"}
                   </button>
