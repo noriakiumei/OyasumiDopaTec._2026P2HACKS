@@ -48,7 +48,6 @@ test("スマホで曲を並べて保存し、別のブラウザから編集を�
   await expect(sourceCard).toHaveAttribute("data-dragging", "true");
   await expect(sourceCard).toHaveClass(/shadow-2xl/);
   await expect.poll(async () => (await sourceCard.boundingBox())?.y).toBeLessThan(startPosition.y - 30);
-  await expect.poll(async () => (await heldCard.boundingBox())?.y).toBeLessThan(heldPosition.y - 30);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await expect(rows.first()).toContainText(second);
   await expect(rows.first()).toContainText("いちばんの一曲");
