@@ -61,7 +61,7 @@ Worker に `ANTHROPIC_API_KEY` を入れると使える。無ければ AI の機
 
 使ったトークン数は、呼ぶたびに Cloudflare のログ（Workers → oyasumi-review-bot → Logs）に出る。
 
-使うには、リポジトリのシークレット `NEMU_URL` に NEMU の URL（鍵入り）を入れる（Settings → Secrets and variables → Actions。リポジトリの管理者だけができる）。無いあいだは何もしない。フォークから出した PR もつながる（`pull_request_target` で受けるので、シークレットが渡る）。このワークフローは `main` にある版で動くので、マージした後に効く。
+使うには、リポジトリのシークレット `NEMU_URL` に NEMU の URL（鍵入り）を入れる（Settings → Secrets and variables → Actions。リポジトリの管理者だけができる）。無いあいだは何もしない。PR は `pull_request` で受ける（GitHub が公開リポジトリの `pull_request_target` を既定で止めるようになったため。#82）。フォークから出した PR にはシークレットが渡らないのでつながらない。そのときは `request_review` に `issue` を渡せば、その Issue のスレッドで依頼できる。PR の動きは、その PR に入っている版のワークフローで決まる（Issue の動きは `main` にある版）。
 
 Discord ではスレッドを別のチャンネルに移せないので、1つのフォーラムで扱う。
 
