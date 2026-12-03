@@ -8,9 +8,8 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
-  // PR ごとのプレビュー URL（Workers Builds が main 以外のブランチで出す）
   "preview_urls": true,
-  // プレビューと本番で同じデータベースと置き場所を使う（試運用なので分けない）
+  // PR プレビューのバインディングは .github/lifebest-preview.jsonc で設定する。
   "d1_databases": [
     {
       "binding": "DB",

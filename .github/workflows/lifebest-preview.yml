@@ -1,0 +1,94 @@
+name: Lifebest Preview
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lifebest-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.repository == 'noriakiumei/OyasumiDopaTec._2026P2HACKS' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npm run cf-typegen
+      - run: npm exec -- opennextjs-cloudflare build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lifebest-preview-bundle
+          path: app/.open-next/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  preview:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/lifebest-preview.jsonc
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: lifebest-preview-bundle
+          # OpenNext が生成した WASM の絶対パスを保つ。
+          path: app/.open-next
+      - name: Cloudflare プレビューを更新
+        id: deploy
+        working-directory: ${{ runner.temp }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.LIFEBEST_PREVIEW_CLOUDFLARE_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          output=$(npm exec --yes --package=wrangler@4.170.0 -- wrangler preview \
+            --config "$GITHUB_WORKSPACE/.github/lifebest-preview.jsonc" \
+            --name "pr-$PR_NUMBER" --json)
+          # Wrangler は JSON の前にアセットのアップロードログを出す。
+          url=$(sed -n '/^{/,/^}/p' <<< "$output" | jq -er '.preview.urls[0] | strings')
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: 公開プレビューを確認
+        env:
+          PREVIEW_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          curl --fail --silent --show-error --retry 3 --retry-all-errors --max-time 15 "$PREVIEW_URL/" > /dev/null
+          response_file="$RUNNER_TEMP/lifebest-preview-response.json"
+          status=$(curl --silent --show-error --max-time 15 --output "$response_file" \
+            --write-out '%{http_code}' "$PREVIEW_URL/api/pages/preview-missing")
+          test "$status" = 404
+          jq -e '.error == "not_found"' "$response_file" > /dev/null
+      - name: PR にプレビューの URL を載せる
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PREVIEW_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --body "[ライフベストのプレビュー]($PREVIEW_URL)" --edit-last --create-if-none
