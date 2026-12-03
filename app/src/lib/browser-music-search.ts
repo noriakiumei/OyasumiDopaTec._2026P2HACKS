@@ -16,7 +16,8 @@ export async function searchMusicFromBrowser(query: string, signal: AbortSignal)
   }
 
   // The Worker shares an upstream quota. The browser can use the same public iTunes endpoint.
-  if (response.status !== 503 || (await response.json()).error !== MUSIC_SEARCH_BUSY) {
+  const failure: unknown = response.status === 503 ? await response.json() : null;
+  if (!failure || typeof failure !== "object" || !("error" in failure) || failure.error !== MUSIC_SEARCH_BUSY) {
     throw new Error("Music search failed");
   }
   const tracks = await fetchItunesTracks(query, AbortSignal.any([signal, AbortSignal.timeout(8000)]));
