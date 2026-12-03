@@ -10,7 +10,12 @@ export async function GET(request: Request) {
 
   try {
     return Response.json(await searchMusic(query, origin));
-  } catch {
-    return Response.json({ error: "music_search_unavailable" }, { status: 502 });
+  } catch (error) {
+    const status = error instanceof Error && typeof error.cause === "number" ? error.cause : undefined;
+    const reason = status === undefined ? (error instanceof Error ? error.name : "unknown") : `http-${status}`;
+    return Response.json({ error: "music_search_unavailable" }, {
+      status: 502,
+      headers: { "Server-Timing": `itunes;desc="${reason}"` },
+    });
   }
 }
