@@ -1,0 +1,49 @@
+import { expect, test } from "@playwright/test";
+
+test("スマホの編集画面で曲を検索し、試聴して選べる", async ({ page }) => {
+  const tracks = [
+    { trackId: 1, title: "試しの一曲", artist: "試しの歌手", artworkUrl: null, previewUrl: "https://example.com/one.wav" },
+    { trackId: 2, title: "もう一曲", artist: "試しの歌手", artworkUrl: null, previewUrl: "https://example.com/two.wav" },
+  ];
+  await page.route("**/api/search/music?*", (route) => {
+    expect(new URL(route.request().url()).searchParams.get("q")).toBe("試し");
+    return route.fulfill({ json: { tracks } });
+  });
+
+  // 外部の音源に頼らず、再生から停止まで実際の audio 要素を通して確かめる。
+  const samples = Buffer.alloc(8000 * 8 * 2);
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + samples.length, 4);
+  header.write("WAVEfmt ", 8);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(8000, 24);
+  header.writeUInt32LE(16000, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(samples.length, 40);
+  await page.route("https://example.com/*.wav", (route) => route.fulfill({
+    contentType: "audio/wav",
+    body: Buffer.concat([header, samples]),
+  }));
+
+  await page.goto("/p/demo/edit");
+  await page.getByRole("searchbox", { name: "曲名・アーティスト名" }).fill("試し");
+  await page.getByRole("button", { name: "試しの一曲を試聴" }).click();
+  const audio = page.locator("audio");
+  await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.currentTime)).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "もう一曲を試聴" }).click();
+  await expect(audio).toHaveAttribute("src", "https://example.com/two.wav");
+  await expect(page.getByRole("button", { name: "試しの一曲を試聴" })).toBeVisible();
+  await page.getByRole("button", { name: "もう一曲を停止" }).click();
+  await expect(audio).not.toHaveAttribute("src");
+
+  await page.getByRole("button", { name: "試しの一曲を選ぶ" }).click();
+  const selected = page.getByRole("region", { name: "選んだ曲" });
+  await expect(selected.getByText("試しの一曲")).toBeVisible();
+  await page.getByRole("button", { name: "試しの一曲を外す" }).click();
+  await expect(selected).toHaveCount(0);
+});
