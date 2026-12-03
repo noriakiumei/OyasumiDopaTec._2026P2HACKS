@@ -14,7 +14,7 @@ export function DemoMusicPicker() {
         <section aria-labelledby="selected-music-heading" className="space-y-3">
           <h2 id="selected-music-heading" className="font-serif text-xl">選んだ曲</h2>
           <p role="status" className="text-sm text-muted">
-            {selected.length} / {LIMITS.items} 曲。選んだ曲はこの画面で確認できます。
+            {selected.length} / {LIMITS.items} 曲。画面を開き直すと選択はリセットされます。
           </p>
           <ul className="space-y-2">
             {selected.map((track) => (

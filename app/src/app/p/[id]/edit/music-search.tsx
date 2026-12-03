@@ -2,6 +2,8 @@ import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { MUSIC_QUERY_LIMIT, type MusicTrack } from "@/lib/music";
 
+const PREVIEW_SECONDS = 30;
+
 type SearchState = { query: string; tracks: MusicTrack[] } | { query: string; failed: true };
 
 type Props = {
@@ -121,6 +123,9 @@ export function MusicSearch({ selectedTrackIds, selectionFull, onSelect }: Props
         ref={audioRef}
         preload="none"
         onEnded={stopPreview}
+        onTimeUpdate={(event) => {
+          if (event.currentTarget.currentTime >= PREVIEW_SECONDS) stopPreview();
+        }}
         onError={(event) => {
           if (!event.currentTarget.hasAttribute("src")) return;
           stopPreview();
