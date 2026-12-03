@@ -43,11 +43,17 @@ test("スマホで曲を並べて保存し、別のブラウザから編集を�
   if (!from || !to) throw new Error("Reorder handles are missing");
   const cdp = await context.newCDPSession(page);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from.x + 12, y: from.y + 12 }] });
-  await expect(rows.nth(1)).toHaveClass(/ring-accent/);
+  const heldCard = rows.nth(1);
+  await expect(heldCard).toHaveAttribute("data-dragging", "true");
+  await expect(heldCard).toHaveClass(/shadow-2xl/);
+  const heldPosition = await heldCard.boundingBox();
+  if (!heldPosition) throw new Error("The lifted card is missing");
   await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: to.x + 12, y: to.y + 12 }] });
+  await expect.poll(async () => (await heldCard.boundingBox())?.y).toBeLessThan(heldPosition.y - 30);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await expect(rows.first()).toContainText(second);
   await expect(rows.first()).toContainText("いちばんの一曲");
+  await expect(rows.first()).not.toHaveAttribute("data-dragging", "true");
 
   await page.getByRole("textbox", { name: `${second}への一言` }).fill("帰り道で聴いた曲");
   await page.getByRole("textbox", { name: "ページの見出し" }).fill("思い出の三曲");

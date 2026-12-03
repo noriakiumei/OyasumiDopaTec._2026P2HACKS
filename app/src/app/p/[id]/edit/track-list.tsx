@@ -7,11 +7,12 @@ const holdDelay = 300;
 const moveThreshold = 10;
 
 type Drag = { pointerId: number; from: number; startY: number; held: boolean; timer: number };
+type LiftedCard = { from: number; target: number; offsetY: number };
 
 export function TrackList({ items, onChange }: { items: Item[]; onChange: (items: Item[]) => void }) {
   const list = useRef<HTMLOListElement>(null);
   const drag = useRef<Drag>(null);
-  const [target, setTarget] = useState<number>();
+  const [lifted, setLifted] = useState<LiftedCard>();
 
   useEffect(() => () => {
     if (drag.current) window.clearTimeout(drag.current.timer);
@@ -26,8 +27,11 @@ export function TrackList({ items, onChange }: { items: Item[]; onChange: (items
   }
 
   function targetAt(y: number) {
-    const rows = Array.from(list.current?.children ?? []);
-    const index = rows.findIndex((row) => y <= row.getBoundingClientRect().bottom);
+    if (!list.current) return -1;
+    const top = list.current.getBoundingClientRect().top;
+    const rows = Array.from(list.current.children) as HTMLLIElement[];
+    // Use the layout positions even while the held card is visually moving.
+    const index = rows.findIndex((row) => y <= top + row.offsetTop + row.offsetHeight);
     return index < 0 ? rows.length - 1 : index;
   }
 
@@ -38,7 +42,7 @@ export function TrackList({ items, onChange }: { items: Item[]; onChange: (items
       pointerId: event.pointerId, from: index, startY: event.clientY, held: false,
       timer: window.setTimeout(() => {
         gesture.held = true;
-        setTarget(index);
+        setLifted({ from: index, target: index, offsetY: 0 });
       }, holdDelay),
     };
     drag.current = gesture;
@@ -48,14 +52,18 @@ export function TrackList({ items, onChange }: { items: Item[]; onChange: (items
     if (drag.current?.pointerId !== event.pointerId) return;
     window.clearTimeout(drag.current.timer);
     drag.current = null;
-    setTarget(undefined);
+    setLifted(undefined);
   }
 
   function dragOver(event: PointerEvent<HTMLButtonElement>) {
     const gesture = drag.current;
     if (!gesture || gesture.pointerId !== event.pointerId) return;
-    if (gesture.held) setTarget(targetAt(event.clientY));
-    else if (Math.abs(event.clientY - gesture.startY) > moveThreshold) cancel(event);
+    const offsetY = event.clientY - gesture.startY;
+    if (gesture.held) {
+      setLifted({ from: gesture.from, target: targetAt(event.clientY), offsetY });
+    } else if (Math.abs(offsetY) > moveThreshold) {
+      cancel(event);
+    }
   }
 
   function drop(event: PointerEvent<HTMLButtonElement>) {
@@ -73,41 +81,48 @@ export function TrackList({ items, onChange }: { items: Item[]; onChange: (items
       </div>
       {items.length === 0 && <p className="rounded-xl border border-dashed border-line p-4 text-sm text-muted">下の「曲を探す」から曲を追加できます。</p>}
       {items.length > 1 && <p className="text-sm text-muted">持ち手を長押しして動かすか、上下のボタンで順番を変えられます。</p>}
-      <ol ref={list} className="space-y-3">
-        {items.map((item, index) => (
-          <li key={item.id} className={`space-y-3 rounded-xl border bg-card ${index === 0 ? "p-4" : "p-3"} ${target === index ? "border-accent ring-1 ring-accent" : "border-line"}`}>
-            <div className="flex items-center gap-3">
-              {items.length > 1 && <button type="button" title="長押しして移動" aria-label={`${item.title}の並べ替え用の持ち手`}
-                className="flex size-11 shrink-0 touch-none select-none items-center justify-center rounded-lg border border-line text-muted active:cursor-grabbing"
-                onPointerDown={(event) => start(event, index)} onPointerMove={dragOver} onPointerUp={drop}
-                onPointerCancel={cancel} onLostPointerCapture={cancel} onContextMenu={(event) => event.preventDefault()}>
-                <span aria-hidden="true">⠿</span>
-              </button>}
-              {item.imageUrl && <Image unoptimized src={item.imageUrl} alt="" width={index === 0 ? 64 : 40} height={index === 0 ? 64 : 40} className="shrink-0 rounded-md" />}
-              <div className="min-w-0 wrap-anywhere">
-                {index === 0 && <p className="text-xs font-bold text-accent">いちばんの一曲</p>}
-                <p className={index === 0 ? "font-serif text-xl font-bold" : "font-bold"}>{item.title}</p>
-                {item.subtitle && <p className="text-sm text-muted">{item.subtitle}</p>}
+      <ol ref={list} className="relative isolate space-y-3">
+        {items.map((item, index) => {
+          const held = lifted?.from === index ? lifted : undefined;
+          const highlight = held || lifted?.target === index;
+          return (
+            <li key={item.id}
+              data-dragging={held ? "true" : undefined}
+              style={held ? { transform: `translateY(${held.offsetY - 4}px)` } : undefined}
+              className={`relative space-y-3 rounded-xl border bg-card motion-safe:transition-[scale,box-shadow] motion-safe:duration-150 ${index === 0 ? "p-4" : "p-3"} ${highlight ? "border-accent ring-1 ring-accent" : "border-line"} ${held ? "z-10 shadow-2xl motion-safe:scale-[1.02]" : ""}`}>
+              <div className="flex items-center gap-3">
+                {items.length > 1 && <button type="button" title="長押しして移動" aria-label={`${item.title}の並べ替え用の持ち手`}
+                  className="flex size-11 shrink-0 touch-none select-none items-center justify-center rounded-lg border border-line text-muted active:cursor-grabbing"
+                  onPointerDown={(event) => start(event, index)} onPointerMove={dragOver} onPointerUp={drop}
+                  onPointerCancel={cancel} onLostPointerCapture={cancel} onContextMenu={(event) => event.preventDefault()}>
+                  <span aria-hidden="true">⠿</span>
+                </button>}
+                {item.imageUrl && <Image unoptimized src={item.imageUrl} alt="" width={index === 0 ? 64 : 40} height={index === 0 ? 64 : 40} className="shrink-0 rounded-md" />}
+                <div className="min-w-0 wrap-anywhere">
+                  {index === 0 && <p className="text-xs font-bold text-accent">いちばんの一曲</p>}
+                  <p className={index === 0 ? "font-serif text-xl font-bold" : "font-bold"}>{item.title}</p>
+                  {item.subtitle && <p className="text-sm text-muted">{item.subtitle}</p>}
+                </div>
               </div>
-            </div>
-            <label className="block space-y-1 text-sm">
-              <span className="flex justify-between gap-2 text-muted"><span>一言</span><span>{item.comment.length} / {LIMITS.comment}</span></span>
-              <textarea aria-label={`${item.title}への一言`} value={item.comment} maxLength={LIMITS.comment} rows={2}
-                className="block w-full resize-y rounded-lg border border-line bg-paper px-3 py-2 text-base"
-                onChange={(event) => {
-                  const comment = event.target.value;
-                  onChange(items.map((track) => track.id === item.id ? { ...track, comment } : track));
-                }} />
-            </label>
-            <div className="flex items-center gap-2 text-sm">
-              {items.length > 1 && <>
-                <button type="button" disabled={index === 0} aria-label={`${item.title}を上へ`} onClick={() => move(index, index - 1)} className="min-h-11 rounded-lg border border-line px-3 disabled:opacity-40">上へ</button>
-                <button type="button" disabled={index === items.length - 1} aria-label={`${item.title}を下へ`} onClick={() => move(index, index + 1)} className="min-h-11 rounded-lg border border-line px-3 disabled:opacity-40">下へ</button>
-              </>}
-              <button type="button" aria-label={`${item.title}を外す`} className="ml-auto min-h-11 px-2 text-muted underline" onClick={() => onChange(items.filter((track) => track.id !== item.id))}>外す</button>
-            </div>
-          </li>
-        ))}
+              <label className="block space-y-1 text-sm">
+                <span className="flex justify-between gap-2 text-muted"><span>一言</span><span>{item.comment.length} / {LIMITS.comment}</span></span>
+                <textarea aria-label={`${item.title}への一言`} value={item.comment} maxLength={LIMITS.comment} rows={2}
+                  className="block w-full resize-y rounded-lg border border-line bg-paper px-3 py-2 text-base"
+                  onChange={(event) => {
+                    const comment = event.target.value;
+                    onChange(items.map((track) => track.id === item.id ? { ...track, comment } : track));
+                  }} />
+              </label>
+              <div className="flex items-center gap-2 text-sm">
+                {items.length > 1 && <>
+                  <button type="button" disabled={index === 0} aria-label={`${item.title}を上へ`} onClick={() => move(index, index - 1)} className="min-h-11 rounded-lg border border-line px-3 disabled:opacity-40">上へ</button>
+                  <button type="button" disabled={index === items.length - 1} aria-label={`${item.title}を下へ`} onClick={() => move(index, index + 1)} className="min-h-11 rounded-lg border border-line px-3 disabled:opacity-40">下へ</button>
+                </>}
+                <button type="button" aria-label={`${item.title}を外す`} className="ml-auto min-h-11 px-2 text-muted underline" onClick={() => onChange(items.filter((track) => track.id !== item.id))}>外す</button>
+              </div>
+            </li>
+          );
+        })}
       </ol>
     </section>
   );
