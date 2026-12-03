@@ -38,7 +38,13 @@
 - 編集用の秘密は URL の `#key=` に置き、API には `X-Edit-Key` ヘッダーで送る（サーバーのログに残さないため）
 - 新しいページは `private`。シェアのシート（#52）で `unlisted` か `public` にする
 - 入力の上限（名前20字、見出し60字、一言80字、5つまで）は `src/lib/page-input.ts`
-- プレビューと本番は同じ D1 を使う。マイグレーションは足すだけにする（列やテーブルを消す・名前を変えるときは、チームに聞いてから）
+- マイグレーションは足すだけにする（列やテーブルを消す・名前を変えるときは、チームに聞いてから）
+
+## PR のプレビュー
+
+本家リポジトリ内のブランチから `main` に PR を出すと、GitHub Actions が `lifebest-pr` にデプロイし、PR に確認用 URL を載せる。追加の push で同じ URL が更新される。
+
+PR プレビューは専用 D1 の `lifebest-preview-db` を共有する。マイグレーションを追加した PR を試すときは、プレビュー用 D1 に先に適用する。フォークからの PR では通常の CI が動く。
 
 ## Cloudflare につなぐ（1回だけ、人の作業）
 
@@ -48,7 +54,6 @@
    - ルートディレクトリ：`app`
    - ビルドコマンド：`npx opennextjs-cloudflare build`
    - デプロイコマンド：`npm run --if-present db:migrate:remote && npx opennextjs-cloudflare deploy`
-   - 本番以外のブランチのデプロイコマンド：`npm run --if-present db:migrate:remote && npx opennextjs-cloudflare upload`
    - 本番ブランチ：`main`
 3. D1（`lifebest-db`）と R2（`lifebest-media`）はこうのすけのアカウントに作ってあり、`wrangler.jsonc` に書いてある（#46 のコメント）
-4. つないだあとに出した PR には、Cloudflare がプレビュー URL をコメントする。`main` の固定 URL は `https://lifebest.<アカウントのサブドメイン>.workers.dev`
+4. 本番の固定 URL は `https://lifebest.<アカウントのサブドメイン>.workers.dev`

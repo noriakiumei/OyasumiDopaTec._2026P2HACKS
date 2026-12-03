@@ -71,7 +71,8 @@ jobs:
           output=$(npm exec --yes --package=wrangler@4.170.0 -- wrangler preview \
             --config "$GITHUB_WORKSPACE/.github/lifebest-preview.jsonc" \
             --name "pr-$PR_NUMBER" --json)
-          url=$(jq -er '.preview.urls[0] | strings' <<< "$output")
+          # Wrangler は JSON の前にアセットのアップロードログを出す。
+          url=$(sed -n '/^{/,/^}/p' <<< "$output" | jq -er '.preview.urls[0] | strings')
           echo "url=$url" >> "$GITHUB_OUTPUT"
       - name: 公開プレビューを確認
         env:
