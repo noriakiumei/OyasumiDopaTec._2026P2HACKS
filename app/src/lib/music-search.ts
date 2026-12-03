@@ -1,25 +1,15 @@
-import { z } from "zod";
-import type { MusicTrack } from "@/lib/music";
+import { fetchItunesTracks } from "@/lib/itunes-search";
+import { MUSIC_CACHE_SECONDS, type MusicTrack } from "@/lib/music";
 
-const CACHE_SECONDS = 24 * 60 * 60;
 const MAX_CACHED_QUERIES = 200;
-
-const httpsUrl = z.url({ protocol: /^https$/ });
-const itunesSong = z.object({
-  kind: z.literal("song"),
-  trackId: z.number().int().positive(),
-  trackName: z.string().min(1),
-  artistName: z.string().min(1),
-  artworkUrl100: httpsUrl.nullable().catch(null),
-  previewUrl: httpsUrl.nullable().catch(null),
-});
-const itunesResults = z.object({ results: z.array(z.unknown()) });
+const RATE_LIMIT_PAUSE_MS = 30_000;
 
 type SearchResult = { tracks: MusicTrack[] };
 type CachedSearch = { expiresAt: number; result: SearchResult };
 
 const localCache = new Map<string, CachedSearch>();
 const pendingSearches = new Map<string, Promise<SearchResult>>();
+let retryItunesAt = 0;
 
 export async function searchMusic(query: string, origin: string): Promise<SearchResult> {
   const cacheKey = new URL("/api/search/music", origin);
@@ -47,39 +37,25 @@ async function loadSearch(query: string, key: string): Promise<SearchResult> {
   const cached = await edgeCache?.match(key).catch(() => undefined);
   if (cached) return cached.json();
 
-  const url = new URL("https://itunes.apple.com/search");
-  url.search = new URLSearchParams({
-    term: query,
-    country: "JP",
-    lang: "ja_jp",
-    media: "music",
-    entity: "song",
-    limit: "15",
-  }).toString();
-
-  // Cloudflare forwards no-store as no-cache headers, which can bypass Apple's cached search results.
-  const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
-  if (!response.ok) throw new Error("iTunes search failed", { cause: response.status });
-
-  const { results } = itunesResults.parse(await response.json());
-  const tracks = new Map<number, MusicTrack>();
-  for (const item of results) {
-    const song = itunesSong.safeParse(item);
-    if (!song.success || tracks.has(song.data.trackId)) continue;
-    const { trackId, trackName, artistName, artworkUrl100, previewUrl } = song.data;
-    tracks.set(trackId, { trackId, title: trackName, artist: artistName, artworkUrl: artworkUrl100, previewUrl });
+  if (Date.now() < retryItunesAt) throw new Error("iTunes search is rate limited", { cause: 429 });
+  let tracks: MusicTrack[];
+  try {
+    tracks = await fetchItunesTracks(query, AbortSignal.timeout(8000));
+  } catch (error) {
+    if (error instanceof Error && error.cause === 429) retryItunesAt = Date.now() + RATE_LIMIT_PAUSE_MS;
+    throw error;
   }
 
-  const result = { tracks: [...tracks.values()] };
+  const result = { tracks };
   localCache.delete(key);
-  localCache.set(key, { expiresAt: Date.now() + CACHE_SECONDS * 1000, result });
+  localCache.set(key, { expiresAt: Date.now() + MUSIC_CACHE_SECONDS * 1000, result });
   if (localCache.size > MAX_CACHED_QUERIES) {
     const oldestKey = localCache.keys().next().value;
     if (oldestKey !== undefined) localCache.delete(oldestKey);
   }
 
   await edgeCache?.put(key, Response.json(result, {
-    headers: { "Cache-Control": `public, max-age=${CACHE_SECONDS}` },
+    headers: { "Cache-Control": `public, max-age=${MUSIC_CACHE_SECONDS}` },
   })).catch(() => undefined);
   return result;
 }

@@ -47,3 +47,30 @@ test("スマホの編集画面で曲を検索し、試聴して選べる", async
   await page.getByRole("button", { name: "試しの一曲を外す" }).click();
   await expect(selected).toHaveCount(0);
 });
+
+test("サーバーが回数制限を受けても、日本語の曲を検索できる", async ({ page }) => {
+  await page.route("**/api/search/music?*", (route) => route.fulfill({
+    status: 503,
+    json: { error: "music_search_busy" },
+  }));
+  let directRequests = 0;
+  await page.route("https://itunes.apple.com/search?*", (route) => {
+    directRequests += 1;
+    expect(new URL(route.request().url()).searchParams.get("term")).toBe("白日");
+    return route.fulfill({
+      headers: { "Access-Control-Allow-Origin": "*" },
+      json: { results: [{ kind: "song", trackId: 1, trackName: "白日", artistName: "King Gnu" }] },
+    });
+  });
+
+  await page.goto("/p/demo/edit");
+  const input = page.getByRole("searchbox");
+  const result = page.getByRole("button", { name: "白日を選ぶ" });
+  await input.fill("白日");
+  await expect(result).toBeVisible();
+  await input.clear();
+  await expect(result).toHaveCount(0);
+  await input.fill("白日");
+  await expect(result).toBeVisible();
+  expect(directRequests).toBe(1);
+});

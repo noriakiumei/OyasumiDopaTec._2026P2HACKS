@@ -71,4 +71,22 @@ describe("GET /api/search/music", () => {
     expect(await retried.json()).toEqual({ tracks: [] });
     expect(fetchSong).toHaveBeenCalledTimes(2);
   });
+
+  test("iTunes が回数制限を返したら、外部への問い合わせを一時停止する", async () => {
+    vi.useFakeTimers();
+    const fetchSong = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 429 }))
+      .mockResolvedValueOnce(Response.json({ results: [song] }));
+    vi.stubGlobal("fetch", fetchSong);
+
+    const limited = await request("白日", "rate-limit");
+    expect(limited.status).toBe(503);
+    expect(await limited.json()).toEqual({ error: "music_search_busy" });
+    expect((await request("Pretender", "rate-limit")).status).toBe(503);
+    expect(fetchSong).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(Date.now() + 30_000);
+    expect((await request("白日", "rate-limit")).status).toBe(200);
+    expect(fetchSong).toHaveBeenCalledTimes(2);
+  });
 });

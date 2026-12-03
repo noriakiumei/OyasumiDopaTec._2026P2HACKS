@@ -1,5 +1,6 @@
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
+import { searchMusicFromBrowser } from "@/lib/browser-music-search";
 import { MUSIC_QUERY_LIMIT, type MusicTrack } from "@/lib/music";
 
 const PREVIEW_SECONDS = 30;
@@ -33,10 +34,7 @@ export function MusicSearch({ selectedTrackIds, selectionFull, onSelect }: Props
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const params = new URLSearchParams({ q: query });
-        const response = await fetch(`/api/search/music?${params}`, { signal: controller.signal });
-        if (!response.ok) throw new Error("Music search failed");
-        const { tracks }: { tracks: MusicTrack[] } = await response.json();
+        const tracks = await searchMusicFromBrowser(query, controller.signal);
         if (!controller.signal.aborted) setSearch({ query, tracks });
       } catch {
         if (!controller.signal.aborted) setSearch({ query, failed: true });

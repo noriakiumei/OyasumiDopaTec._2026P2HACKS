@@ -1,4 +1,4 @@
-import { MUSIC_QUERY_LIMIT } from "@/lib/music";
+import { MUSIC_QUERY_LIMIT, MUSIC_SEARCH_BUSY } from "@/lib/music";
 import { searchMusic } from "@/lib/music-search";
 
 export async function GET(request: Request) {
@@ -13,8 +13,9 @@ export async function GET(request: Request) {
   } catch (error) {
     const status = error instanceof Error && typeof error.cause === "number" ? error.cause : undefined;
     const reason = status === undefined ? (error instanceof Error ? error.name : "unknown") : `http-${status}`;
-    return Response.json({ error: "music_search_unavailable" }, {
-      status: 502,
+    const busy = status === 429;
+    return Response.json({ error: busy ? MUSIC_SEARCH_BUSY : "music_search_unavailable" }, {
+      status: busy ? 503 : 502,
       headers: { "Server-Timing": `itunes;desc="${reason}"` },
     });
   }
