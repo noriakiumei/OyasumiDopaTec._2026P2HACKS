@@ -13,7 +13,7 @@ export default defineConfig({
   webServer: process.env.E2E_BASE_URL
     ? undefined
     : {
-        command: `npm run build && npm run start -- -p ${port}`,
+        command: `npm run db:migrate:local && npm run dev -- -p ${port}`,
         port,
         timeout: 180_000,
         reuseExistingServer: true,

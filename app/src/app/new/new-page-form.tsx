@@ -1,21 +1,43 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
+import { editPath, rememberEditKey } from "@/lib/edit-link";
+import { LIMITS } from "@/lib/page-input";
 import { defaultTitle } from "@/lib/title";
+import type { Page } from "@/lib/types";
 
-// ページを作る API（#47）ができるまでは、仮のページの編集画面に進む。
 export function NewPageForm() {
   const router = useRouter();
   const [name, setName] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (creating) return;
+    setCreating(true);
+    setFailed(false);
+    try {
+      const response = await fetch("/api/pages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ displayName: name.trim() }),
+      });
+      if (!response.ok) throw new Error("Page creation failed");
+      const { page, editKey }: { page: Page; editKey: string } = await response.json();
+      rememberEditKey(page.id, editKey);
+      router.push(editPath(page.id, editKey));
+    } catch {
+      setFailed(true);
+      setCreating(false);
+    }
+  }
 
   return (
     <form
       className="flex flex-col gap-6"
-      onSubmit={(event) => {
-        event.preventDefault();
-        router.push("/p/demo/edit");
-      }}
+      onSubmit={create}
     >
       <label className="flex flex-col gap-2">
         <span className="text-sm text-muted">ページに出す名前（本名でなくてよい）</span>
@@ -24,15 +46,18 @@ export function NewPageForm() {
           onChange={(event) => setName(event.target.value)}
           className="rounded-xl border border-line bg-card px-4 py-3 text-lg"
           placeholder="そうた"
-          maxLength={20}
+          maxLength={LIMITS.displayName}
+          disabled={creating}
         />
       </label>
       <p className="font-serif text-xl">{defaultTitle(name)}</p>
+      {failed && <p role="alert" className="text-sm text-accent">ページを作れませんでした。もう一度お試しください。</p>}
       <button
         type="submit"
-        className="rounded-full bg-ink px-6 py-4 font-bold text-paper"
+        disabled={creating}
+        className="rounded-full bg-ink px-6 py-4 font-bold text-paper disabled:opacity-60"
       >
-        はじめる
+        {creating ? "作成中…" : "はじめる"}
       </button>
     </form>
   );

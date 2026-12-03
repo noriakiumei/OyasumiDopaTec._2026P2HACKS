@@ -27,6 +27,9 @@ function toPage(row: PageRow, itemRows: ItemRow[]): Page {
         imageUrl: i.imageUrl,
         previewUrl: i.previewUrl,
         comment: i.comment,
+        source: i.source,
+        externalId: i.externalId,
+        personDisplay: i.personDisplay,
       }),
     ),
   };
