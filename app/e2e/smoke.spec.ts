@@ -35,14 +35,29 @@ test("スマホで曲を並べて保存し、別のブラウザから編集を�
   const rows = tracks.getByRole("listitem");
   await expect(rows).toHaveCount(3);
 
-  // Start on the song title and move immediately, without waiting for the hold timer.
+  // A swipe from the song title scrolls without moving the card.
   await rows.first().evaluate((row) => row.scrollIntoView({ block: "start" }));
-  const from = await tracks.getByText(second, { exact: true }).boundingBox();
-  const to = await tracks.getByText(first, { exact: true }).boundingBox();
+  const cdp = await context.newCDPSession(page);
+  const titleBox = await tracks.getByText(second, { exact: true }).boundingBox();
+  if (!titleBox) throw new Error("The song title was not laid out");
+  const scrollBefore = await page.evaluate(() => window.scrollY);
+  const titlePoint = { x: titleBox.x + 8, y: titleBox.y + 8 };
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [titlePoint] });
+  for (const delta of [25, 60, 110]) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: titlePoint.x, y: titlePoint.y - delta }] });
+    await expect(tracks.locator('[data-dragging="true"]')).toHaveCount(0);
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(scrollBefore + 30);
+  await expect(rows.first()).toContainText(first);
+
+  // The handle still responds as soon as the pointer moves.
+  await rows.first().evaluate((row) => row.scrollIntoView({ block: "start" }));
+  const from = await tracks.getByRole("button", { name: `${second}の並べ替え用の持ち手` }).boundingBox();
+  const to = await tracks.getByRole("button", { name: `${first}の並べ替え用の持ち手` }).boundingBox();
   const sourceCard = rows.nth(1);
   const startPosition = await sourceCard.boundingBox();
   if (!from || !to || !startPosition) throw new Error("The cards were not laid out");
-  const cdp = await context.newCDPSession(page);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from.x + 8, y: from.y + 8 }] });
   await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from.x + 8, y: to.y + 8 }] });
   await expect(sourceCard).toHaveAttribute("data-dragging", "true");

@@ -35,7 +35,7 @@ export function TrackList({ items, onChange }: { items: Item[]; onChange: (items
     return index < 0 ? rows.length - 1 : index;
   }
 
-  function start(event: PointerEvent<HTMLDivElement>, index: number) {
+  function start(event: PointerEvent<HTMLButtonElement>, index: number) {
     if (!event.isPrimary || event.button !== 0 || drag.current || items.length < 2) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     const gesture: Drag = {
@@ -48,14 +48,14 @@ export function TrackList({ items, onChange }: { items: Item[]; onChange: (items
     drag.current = gesture;
   }
 
-  function cancel(event: PointerEvent<HTMLDivElement>) {
+  function cancel(event: PointerEvent<HTMLButtonElement>) {
     if (drag.current?.pointerId !== event.pointerId) return;
     window.clearTimeout(drag.current.timer);
     drag.current = null;
     setLifted(undefined);
   }
 
-  function dragOver(event: PointerEvent<HTMLDivElement>) {
+  function dragOver(event: PointerEvent<HTMLButtonElement>) {
     const gesture = drag.current;
     if (!gesture || gesture.pointerId !== event.pointerId) return;
     const offsetY = event.clientY - gesture.startY;
@@ -67,7 +67,7 @@ export function TrackList({ items, onChange }: { items: Item[]; onChange: (items
     setLifted({ from: gesture.from, target: targetAt(event.clientY), offsetY });
   }
 
-  function drop(event: PointerEvent<HTMLDivElement>) {
+  function drop(event: PointerEvent<HTMLButtonElement>) {
     const gesture = drag.current;
     if (!gesture || gesture.pointerId !== event.pointerId) return;
     if (gesture.held) move(gesture.from, targetAt(event.clientY));
@@ -81,7 +81,7 @@ export function TrackList({ items, onChange }: { items: Item[]; onChange: (items
         <p className="text-sm text-muted">{items.length} / {LIMITS.items} 曲</p>
       </div>
       {items.length === 0 && <p className="rounded-xl border border-dashed border-line p-4 text-sm text-muted">お試し曲や「曲を探す」から曲を追加できます。</p>}
-      {items.length > 1 && <p className="text-sm text-muted">曲名のあたりを上下にドラッグするか、上下のボタンで順番を変えられます。</p>}
+      {items.length > 1 && <p className="text-sm text-muted">左上の持ち手を上下にドラッグするか、上下のボタンで順番を変えられます。</p>}
       <ol ref={list} className="relative isolate space-y-3">
         {items.map((item, index) => {
           const held = lifted?.from === index ? lifted : undefined;
@@ -91,12 +91,13 @@ export function TrackList({ items, onChange }: { items: Item[]; onChange: (items
               data-dragging={held ? "true" : undefined}
               style={held ? { transform: `translateY(${held.offsetY - 4}px)` } : undefined}
               className={`relative space-y-3 rounded-xl border bg-card motion-safe:transition-[scale,box-shadow] motion-safe:duration-150 ${index === 0 ? "p-4" : "p-3"} ${highlight ? "border-accent ring-1 ring-accent" : "border-line"} ${held ? "z-10 shadow-2xl motion-safe:scale-[1.02]" : ""}`}>
-              <div className={`flex items-center gap-3 ${items.length > 1 ? "touch-none cursor-grab select-none active:cursor-grabbing [-webkit-touch-callout:none]" : ""}`}
-                onPointerDown={(event) => start(event, index)} onPointerMove={dragOver} onPointerUp={drop}
-                onPointerCancel={cancel} onLostPointerCapture={cancel}
-                onContextMenu={(event) => { if (items.length > 1) event.preventDefault(); }}>
-                {items.length > 1 && <span aria-hidden="true"
-                  className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-line text-muted">⠿</span>}
+              <div className="flex items-center gap-3">
+                {items.length > 1 && <button type="button" aria-label={`${item.title}の並べ替え用の持ち手`}
+                  className="flex size-12 shrink-0 touch-none cursor-grab select-none items-center justify-center rounded-lg border border-line text-muted active:cursor-grabbing [-webkit-touch-callout:none]"
+                  onPointerDown={(event) => start(event, index)} onPointerMove={dragOver} onPointerUp={drop}
+                  onPointerCancel={cancel} onLostPointerCapture={cancel} onContextMenu={(event) => event.preventDefault()}>
+                  <span aria-hidden="true">⠿</span>
+                </button>}
                 {item.imageUrl && <Image unoptimized draggable={false} src={item.imageUrl} alt="" width={index === 0 ? 64 : 40} height={index === 0 ? 64 : 40} className="shrink-0 rounded-md" />}
                 <div className="min-w-0 wrap-anywhere">
                   {index === 0 && <p className="text-xs font-bold text-accent">いちばんの一曲</p>}
