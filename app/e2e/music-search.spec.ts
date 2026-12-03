@@ -74,3 +74,32 @@ test("サーバーが回数制限を受けても、日本語の曲を検索で�
   await expect(result).toBeVisible();
   expect(directRequests).toBe(1);
 });
+
+test("タイトルのすぐ下に選んだ曲だけが5曲まで並ぶ", async ({ page }) => {
+  const tracks = Array.from({ length: 6 }, (_, index) => ({
+    trackId: index + 1,
+    title: `試しの曲 ${index + 1}`,
+    artist: "試しの歌手",
+    artworkUrl: null,
+    previewUrl: null,
+  }));
+  await page.route("**/api/search/music?*", (route) => route.fulfill({ json: { tracks } }));
+
+  await page.goto("/p/demo/edit");
+  await expect(page.getByRole("listitem")).toHaveCount(0);
+  await page.getByRole("searchbox").fill("試し");
+  for (const track of tracks.slice(0, 5)) {
+    await page.getByRole("button", { name: `${track.title}を選ぶ` }).click();
+  }
+
+  const selected = page.getByRole("region", { name: "選んだ曲" });
+  await expect(page.locator("main > div + div > section").first()).toHaveAccessibleName("選んだ曲");
+  await expect(selected.getByRole("listitem")).toHaveCount(5);
+  const sixth = page.getByRole("button", { name: "試しの曲 6を選ぶ" });
+  await expect(sixth).toBeDisabled();
+
+  await selected.getByRole("button", { name: "試しの曲 1を外す" }).click();
+  await sixth.click();
+  await expect(selected.getByRole("listitem")).toHaveCount(5);
+  await expect(selected.getByText("試しの曲 6", { exact: true })).toBeVisible();
+});

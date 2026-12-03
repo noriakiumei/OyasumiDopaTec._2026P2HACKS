@@ -30,14 +30,6 @@ async function Editor({ id }: { id: string }) {
         <p className="text-sm text-muted">編集中</p>
         <h1 className="font-serif text-2xl">{page.title}</h1>
       </div>
-      <ul className="flex flex-col gap-3">
-        {page.items.map((item) => (
-          <li key={item.id} className="rounded-xl border border-line bg-card p-4">
-            <p className="font-bold">{item.title}</p>
-            <p className="text-sm text-muted">{item.subtitle}</p>
-          </li>
-        ))}
-      </ul>
       <DemoMusicPicker />
       <Link href={`/p/${page.id}`} className="text-center underline">
         公開ページを見る
