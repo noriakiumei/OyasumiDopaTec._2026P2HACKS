@@ -1,11 +1,11 @@
 {
   "name": "lifebest-pr",
   "account_id": "3c4e1e853f3c1f459452293ca5cdbddc",
-  "main": "./lifebest-preview-bundle/worker.js",
+  "main": "../app/.open-next/worker.js",
   "compatibility_date": "2026-11-20",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "assets": {
-    "directory": "./lifebest-preview-bundle/assets",
+    "directory": "../app/.open-next/assets",
     "binding": "ASSETS"
   },
   "preview_urls": true,

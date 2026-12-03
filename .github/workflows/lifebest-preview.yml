@@ -59,7 +59,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: lifebest-preview-bundle
-          path: .github/lifebest-preview-bundle
+          # OpenNext が生成した WASM の絶対パスを保つ。
+          path: app/.open-next
       - name: Cloudflare プレビューを更新
         id: deploy
         working-directory: ${{ runner.temp }}
