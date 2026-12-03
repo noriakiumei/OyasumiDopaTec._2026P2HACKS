@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "npm run cf-typegen && next build",
     "start": "next start",
     "lint": "eslint",
     "typecheck": "npm run cf-typegen && next typegen && tsc --noEmit",

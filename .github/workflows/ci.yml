@@ -41,11 +41,31 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
+      - name: Cloudflare 向けのビルド
+        run: npx opennextjs-cloudflare build
       - name: 型
         run: npm run typecheck
       - name: lint
         run: npm run lint
       - name: テスト（関数）
         run: npm test
-      - name: Cloudflare 向けのビルド
-        run: npx opennextjs-cloudflare build
+
+  deploy-lifebest:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'noriakiumei/OyasumiDopaTec._2026P2HACKS'
+    needs: [test, app]
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Cloudflare のビルドを起動
+        shell: bash
+        env:
+          DEPLOY_HOOK: ${{ secrets.LIFEBEST_CLOUDFLARE_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$DEPLOY_HOOK" ]; then
+            echo "::warning::LIFEBEST_CLOUDFLARE_DEPLOY_HOOK is not configured."
+            exit 0
+          fi
+
+          curl --fail --silent --show-error --max-time 20 --request POST -- "$DEPLOY_HOOK" |
+            jq -er 'select(.success == true) | .result.build_uuid | strings'
