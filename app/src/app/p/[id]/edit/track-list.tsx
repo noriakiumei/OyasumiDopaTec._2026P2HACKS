@@ -71,7 +71,7 @@ export function TrackList({ items, onChange }: { items: Item[]; onChange: (items
         <h2 id="selected-tracks-heading" className="font-serif text-xl">選んだ曲</h2>
         <p className="text-sm text-muted">{items.length} / {LIMITS.items} 曲</p>
       </div>
-      {items.length === 0 && <p className="rounded-xl border border-dashed border-line p-4 text-sm text-muted">下の候補から曲を追加できます。</p>}
+      {items.length === 0 && <p className="rounded-xl border border-dashed border-line p-4 text-sm text-muted">下の「曲を探す」から曲を追加できます。</p>}
       {items.length > 1 && <p className="text-sm text-muted">持ち手を長押しして動かすか、上下のボタンで順番を変えられます。</p>}
       <ol ref={list} className="space-y-3">
         {items.map((item, index) => (

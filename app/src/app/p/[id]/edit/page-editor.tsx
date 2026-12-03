@@ -9,7 +9,6 @@ import type { Item, Page } from "@/lib/types";
 import { MusicSearch } from "./music-search";
 import { TrackList } from "./track-list";
 
-const demoTracks = ["夜明けのホーム", "帰り道のラジオ", "夏のしおり", "街灯のリズム", "雨上がりの坂", "海までの切符"];
 const saveDelay = 600;
 
 type Loaded = { page: Page; key: string };
@@ -117,23 +116,23 @@ function Editor({ page, editKey }: { page: Page; editKey: string }) {
     return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
   }, [dirty, saving]);
 
-  function addTrack(track: Omit<Item, "id" | "kind" | "comment">) {
-    setDraft((current) => {
-      if (current.items.length >= LIMITS.items || current.items.some((item) =>
-        item.source === track.source && item.externalId === track.externalId)) return current;
-      const item: Item = { ...track, id: `${track.source}:${track.externalId}`, kind: "song", comment: "" };
-      return { ...current, items: [...current.items, item] };
-    });
-  }
-
   function addMusicTrack(track: MusicTrack) {
-    addTrack({
+    const externalId = String(track.trackId);
+    const item: Item = {
+      id: `itunes:${externalId}`,
+      kind: "song",
       title: track.title.slice(0, LIMITS.itemTitle),
       subtitle: track.artist.slice(0, LIMITS.itemTitle),
       imageUrl: track.artworkUrl,
       previewUrl: track.previewUrl,
       source: "itunes",
-      externalId: String(track.trackId),
+      externalId,
+      comment: "",
+    };
+    setDraft((current) => {
+      if (current.items.length >= LIMITS.items || current.items.some((existing) =>
+        existing.source === "itunes" && existing.externalId === externalId)) return current;
+      return { ...current, items: [...current.items, item] };
     });
   }
 
@@ -167,24 +166,6 @@ function Editor({ page, editKey }: { page: Page; editKey: string }) {
       </header>
 
       <TrackList items={items} onChange={(next) => setDraft((current) => ({ ...current, items: next }))} />
-
-      <section aria-labelledby="demo-tracks-heading" className="space-y-3">
-        <h2 id="demo-tracks-heading" className="font-serif text-xl">ためしに選ぶ曲</h2>
-        <ul className="flex flex-wrap gap-2">
-          {demoTracks.map((demoTitle) => (
-            <li key={demoTitle}>
-              <button type="button" className="min-h-11 rounded-full border border-line bg-card px-4 text-sm disabled:opacity-50"
-                disabled={remaining <= 0 || items.some((item) => item.source === "demo" && item.externalId === demoTitle)}
-                aria-label={`${demoTitle}を追加`} onClick={() => addTrack({
-                  title: demoTitle, subtitle: "サンプル曲", imageUrl: null, previewUrl: null,
-                  source: "demo", externalId: demoTitle,
-                })}>
-                ＋ {demoTitle}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
 
       <MusicSearch selectedTrackIds={items.filter((item) => item.source === "itunes").map((item) => Number(item.externalId))}
         remainingSlots={remaining} onSelect={addMusicTrack} />
