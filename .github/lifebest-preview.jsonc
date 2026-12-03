@@ -1,0 +1,22 @@
+{
+  "name": "lifebest-pr",
+  "account_id": "3c4e1e853f3c1f459452293ca5cdbddc",
+  "main": "./lifebest-preview-bundle/worker.js",
+  "compatibility_date": "2026-11-20",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": "./lifebest-preview-bundle/assets",
+    "binding": "ASSETS"
+  },
+  "preview_urls": true,
+  "previews": {
+    "d1_databases": [
+      {
+        "binding": "DB",
+        "database_name": "lifebest-preview-db",
+        "database_id": "2aaca7ea-9471-46a9-a904-cd57c922e362"
+      }
+    ],
+    "observability": { "enabled": true }
+  }
+}
