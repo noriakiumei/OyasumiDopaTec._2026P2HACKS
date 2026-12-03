@@ -10,6 +10,11 @@ import { MusicSearch } from "./music-search";
 import { TrackList } from "./track-list";
 
 const saveDelay = 600;
+const trialTracks: MusicTrack[] = [
+  { trackId: 1459216694, title: "Pretender", artist: "Official髭男dism", artworkUrl: null, previewUrl: null },
+  { trackId: 1536027148, title: "白日", artist: "King Gnu", artworkUrl: null, previewUrl: null },
+  { trackId: 1537460612, title: "Lemon", artist: "米津玄師", artworkUrl: null, previewUrl: null },
+];
 
 type Loaded = { page: Page; key: string };
 type Draft = Pick<Page, "title" | "items">;
@@ -75,6 +80,7 @@ function Editor({ page, editKey }: { page: Page; editKey: string }) {
   const dirty = title !== saved.title || items !== saved.items;
   const blankTitle = !title.trim();
   const remaining = LIMITS.items - items.length;
+  const selectedTrackIds = items.filter((item) => item.source === "itunes").map((item) => Number(item.externalId));
 
   useEffect(() => {
     if (saving || failed || !dirty) return;
@@ -165,10 +171,27 @@ function Editor({ page, editKey }: { page: Page; editKey: string }) {
         {failed && <button type="button" className="min-h-11 underline" onClick={() => setFailed(false)}>保存を再試行する</button>}
       </header>
 
+      <section aria-labelledby="trial-tracks-heading" className="space-y-2">
+        <h2 id="trial-tracks-heading" className="font-serif text-lg">お試し曲</h2>
+        <ul className="flex flex-wrap gap-2">
+          {trialTracks.map((track) => {
+            const added = selectedTrackIds.includes(track.trackId);
+            return (
+              <li key={track.trackId}>
+                <button type="button" disabled={remaining <= 0 || added} onClick={() => addMusicTrack(track)}
+                  aria-label={`${track.title}を${added ? "追加済み" : "追加"}`}
+                  className="min-h-11 rounded-full border border-line bg-card px-3 text-sm disabled:opacity-60">
+                  <span aria-hidden="true">{added ? "✓" : "＋"}</span> {track.title}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
       <TrackList items={items} onChange={(next) => setDraft((current) => ({ ...current, items: next }))} />
 
-      <MusicSearch selectedTrackIds={items.filter((item) => item.source === "itunes").map((item) => Number(item.externalId))}
-        remainingSlots={remaining} onSelect={addMusicTrack} />
+      <MusicSearch selectedTrackIds={selectedTrackIds} remainingSlots={remaining} onSelect={addMusicTrack} />
 
       <section className="space-y-3 border-t border-line pt-5">
         <button type="button" onClick={copyLink} className="min-h-11 w-full rounded-full border border-line bg-card px-4 font-bold">

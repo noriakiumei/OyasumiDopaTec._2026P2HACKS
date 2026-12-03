@@ -17,38 +17,37 @@ test("スマホで曲を並べて保存し、別のブラウザから編集を�
   await expect(page).toHaveURL(/\/p\/[a-z0-9]{10}\/edit#key=/, { timeout: 15_000 });
   const editUrl = new URL(page.url());
   const editPath = `${editUrl.pathname}${editUrl.hash}`;
-  const first = "夜明けのホーム";
-  const second = "帰り道のラジオ";
-  const searchResults = [first, second, "夏のしおり"].map((title, index) => ({
-    trackId: index + 1, title, artist: "テスト用アーティスト", artworkUrl: null, previewUrl: null,
-  }));
+  const first = "Pretender";
+  const second = "白日";
+  const searchResult = { trackId: 1536027148, title: second, artist: "King Gnu", artworkUrl: null, previewUrl: null };
   await page.route("**/api/search/music?*", (route) => {
     const query = new URL(route.request().url()).searchParams.get("q");
-    return route.fulfill({ json: { tracks: searchResults.filter((track) => track.title === query) } });
+    return route.fulfill({ json: { tracks: query === second ? [searchResult] : [] } });
   });
   await expect(page.getByRole("textbox", { name: "ページの見出し" })).toHaveValue("はやての人生を変えた一曲", { timeout: 15_000 });
   const input = page.getByRole("searchbox", { name: "曲名・アーティスト名" });
-  for (const track of searchResults) {
-    await input.fill(track.title);
-    await page.getByRole("button", { name: `${track.title}を選ぶ` }).click();
+  const trial = page.getByRole("region", { name: "お試し曲" });
+  for (const title of [first, second, "Lemon"]) {
+    await trial.getByRole("button", { name: `${title}を追加`, exact: true }).click();
+    await expect(trial.getByRole("button", { name: `${title}を追加済み` })).toBeDisabled();
   }
   const tracks = page.getByRole("region", { name: "選んだ曲" });
   const rows = tracks.getByRole("listitem");
   await expect(rows).toHaveCount(3);
 
-  // CDP sends a real touch gesture to the mobile Chromium viewport.
+  // Start on the song title and move immediately, without waiting for the hold timer.
   await rows.first().evaluate((row) => row.scrollIntoView({ block: "start" }));
-  const from = await tracks.getByRole("button", { name: `${second}の並べ替え用の持ち手` }).boundingBox();
-  const to = await tracks.getByRole("button", { name: `${first}の並べ替え用の持ち手` }).boundingBox();
-  if (!from || !to) throw new Error("Reorder handles are missing");
+  const from = await tracks.getByText(second, { exact: true }).boundingBox();
+  const to = await tracks.getByText(first, { exact: true }).boundingBox();
+  const sourceCard = rows.nth(1);
+  const startPosition = await sourceCard.boundingBox();
+  if (!from || !to || !startPosition) throw new Error("The cards were not laid out");
   const cdp = await context.newCDPSession(page);
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from.x + 12, y: from.y + 12 }] });
-  const heldCard = rows.nth(1);
-  await expect(heldCard).toHaveAttribute("data-dragging", "true");
-  await expect(heldCard).toHaveClass(/shadow-2xl/);
-  const heldPosition = await heldCard.boundingBox();
-  if (!heldPosition) throw new Error("The lifted card is missing");
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: to.x + 12, y: to.y + 12 }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from.x + 8, y: from.y + 8 }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from.x + 8, y: to.y + 8 }] });
+  await expect(sourceCard).toHaveAttribute("data-dragging", "true");
+  await expect(sourceCard).toHaveClass(/shadow-2xl/);
+  await expect.poll(async () => (await sourceCard.boundingBox())?.y).toBeLessThan(startPosition.y - 30);
   await expect.poll(async () => (await heldCard.boundingBox())?.y).toBeLessThan(heldPosition.y - 30);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await expect(rows.first()).toContainText(second);
