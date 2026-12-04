@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { demoPages } from "@/lib/demo-pages";
 
 export default function Home() {
   return (
@@ -21,13 +22,19 @@ export default function Home() {
         >
           つくる
         </Link>
-        <Link
-          href="/p/demo"
-          className="rounded-full border border-line px-6 py-4 text-center"
-        >
-          デモのページを見る
-        </Link>
       </div>
+      <section aria-labelledby="demo-pages-heading" className="space-y-3">
+        <h2 id="demo-pages-heading" className="font-serif text-xl">デモのページ</h2>
+        <ul className="space-y-2">
+          {demoPages.map((demo) => (
+            <li key={demo.id}>
+              <Link href={`/p/${demo.id}`} className="block rounded-xl border border-line bg-card px-4 py-3 font-bold">
+                {demo.title}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
     </main>
   );
 }

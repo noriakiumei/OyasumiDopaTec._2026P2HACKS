@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { trialTracks } from "@/lib/demo-pages";
 import { editPath, getEditKey, rememberEditKey } from "@/lib/edit-link";
 import type { MusicTrack } from "@/lib/music";
 import { LIMITS, type UpdatePageInput } from "@/lib/page-input";
@@ -10,11 +11,6 @@ import { MusicSearch } from "./music-search";
 import { TrackList } from "./track-list";
 
 const saveDelay = 600;
-const trialTracks: MusicTrack[] = [
-  { trackId: 1459216694, title: "Pretender", artist: "Official髭男dism", artworkUrl: null, previewUrl: null },
-  { trackId: 1536027148, title: "白日", artist: "King Gnu", artworkUrl: null, previewUrl: null },
-  { trackId: 1537460612, title: "Lemon", artist: "米津玄師", artworkUrl: null, previewUrl: null },
-];
 
 type Loaded = { page: Page; key: string };
 type Draft = Pick<Page, "title" | "items">;

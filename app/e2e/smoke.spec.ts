@@ -151,6 +151,24 @@ test("持ち手を画面端に寄せるとスクロールし、画面外まで�
   await expect(page.getByText("保存済み", { exact: true })).toBeVisible();
 });
 
+test("トップからひな・みなとのデモを開き、曲にいいねできる", async ({ page }) => {
+  for (const [title, firstTrack] of [
+    ["ひなの人生を変えた一曲", "恋人ごっこ"],
+    ["みなとの人生を変えた一曲", "Pretender"],
+  ]) {
+    await page.goto("/");
+    const demos = page.getByRole("region", { name: "デモのページ" });
+    await expect(demos.getByText(firstTrack)).toHaveCount(0);
+    await demos.getByRole("link", { name: title, exact: true }).click();
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    const card = page.getByRole("listitem").first();
+    await expect(card).toContainText(firstTrack);
+    await expect(card.locator("img")).toHaveAttribute("src", /^https:\/\/is1-ssl\.mzstatic\.com\//);
+    await card.getByRole("button", { name: "♡ いいね", exact: true }).click();
+    await expect(card.getByRole("button", { name: /いいね済み/ })).toBeDisabled();
+  }
+});
+
 test("別のブラウザで押したいいねが、編集画面に一件だけ届く", async ({ page, browser }) => {
   test.slow();
   const created = await page.request.post("/api/pages", { data: { displayName: "いいね確認" } });
