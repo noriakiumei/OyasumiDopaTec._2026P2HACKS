@@ -15,6 +15,9 @@ export type Item = {
   imageUrl: string | null;
   previewUrl: string | null;
   comment: string;
+  source?: string | null;
+  externalId?: string | null;
+  personDisplay?: "name" | "initials" | "hidden" | null;
 };
 
 export type Page = {

@@ -3,27 +3,27 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { getPlaceholderPage } from "@/lib/placeholder";
 import { DemoMusicPicker } from "./demo-music-picker";
+import { PageEditor } from "./page-editor";
 
 export const metadata: Metadata = {
   title: "編集",
   robots: { index: false },
 };
 
-// 編集画面の骨組み。中身は #49（並べ替え・一言・保存）で作る。
 export default function EditPage({ params }: PageProps<"/p/[id]/edit">) {
   return (
     <main className="flex flex-1 flex-col gap-8 py-12">
       <Suspense fallback={<p className="text-muted">読みこみ中…</p>}>
         {params.then(({ id }) => (
-          <Editor id={id} />
+          id === "demo" ? <DemoEditor /> : <PageEditor key={id} id={id} />
         ))}
       </Suspense>
     </main>
   );
 }
 
-async function Editor({ id }: { id: string }) {
-  const page = await getPlaceholderPage(id);
+async function DemoEditor() {
+  const page = await getPlaceholderPage("demo");
   return (
     <>
       <div className="space-y-2">
