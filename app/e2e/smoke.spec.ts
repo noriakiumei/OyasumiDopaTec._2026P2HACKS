@@ -164,7 +164,7 @@ test("トップからひな・みなとのデモを開き、曲にいいねで�
     const card = page.getByRole("listitem").first();
     await expect(card).toContainText(firstTrack);
     await expect(card.locator("img")).toHaveAttribute("src", /^https:\/\/is1-ssl\.mzstatic\.com\//);
-    await card.getByRole("button", { name: "♡ いいね", exact: true }).click();
+    await card.getByRole("button", { name: "いいね", exact: true }).click();
     await expect(card.getByRole("button", { name: /いいね済み/ })).toBeDisabled();
   }
 });
@@ -189,7 +189,7 @@ test("別のブラウザで押したいいねが、編集画面に一件だけ�
     const visit = await viewer.newPage();
     await visit.goto(path);
     expect((await visit.request.get(`${api}/reactions`)).status()).toBe(404);
-    await visit.getByRole("button", { name: "♡ いいね", exact: true }).click();
+    await visit.getByRole("button", { name: "いいね", exact: true }).click();
     await expect(visit.getByRole("button", { name: /いいね済み/ })).toBeDisabled();
     await visit.reload();
     await expect(visit.getByRole("button", { name: /いいね済み/ })).toBeDisabled();

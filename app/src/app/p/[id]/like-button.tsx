@@ -64,8 +64,18 @@ export function LikeButton({ pageId, itemId }: { pageId: string; itemId: string 
   return (
     <div className="space-y-1">
       <button type="button" onClick={sendLike} disabled={liked || state === "sending"}
-        aria-pressed={liked} className="min-h-11 rounded-full border border-line px-3 text-sm disabled:opacity-65">
-        {liked ? "♥ いいね済み" : state === "sending" ? "送信中…" : "♡ いいね"}
+        aria-pressed={liked} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-3 text-sm disabled:opacity-65 aria-pressed:opacity-100">
+        {state !== "sending" && (
+          <span
+            aria-hidden="true"
+            data-liked={liked}
+            data-just-liked={state === "liked"}
+            className="inline-block text-lg leading-none data-[liked=true]:text-pink-600 dark:data-[liked=true]:text-pink-400 motion-safe:data-[just-liked=true]:animate-like-heart"
+          >
+            {liked ? "♥" : "♡"}
+          </span>
+        )}
+        {liked ? "いいね済み" : state === "sending" ? "送信中…" : "いいね"}
       </button>
       {state === "error" && <p role="alert" className="text-sm text-accent">送れませんでした。もう一度お試しください。</p>}
     </div>
