@@ -39,17 +39,23 @@ export function NewPageForm() {
       className="flex flex-col gap-6"
       onSubmit={create}
     >
-      <label className="flex flex-col gap-2">
-        <span className="text-sm text-muted">ページに出す名前（本名でなくてよい）</span>
-        <input
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          className="rounded-xl border border-line bg-card px-4 py-3 text-lg"
-          placeholder="そうた"
-          maxLength={LIMITS.displayName}
-          disabled={creating}
-        />
-      </label>
+      <div className="space-y-2">
+        <label className="flex flex-col gap-2">
+          <span className="text-sm text-muted">ページに出す名前（本名でなくてよい）</span>
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            className="rounded-xl border border-line bg-card px-4 py-3 text-lg"
+            placeholder="そうた"
+            maxLength={LIMITS.displayName}
+            disabled={creating}
+            aria-describedby="display-name-count"
+          />
+        </label>
+        <p id="display-name-count" className="text-right text-sm text-muted">
+          {name.length} / {LIMITS.displayName}文字
+        </p>
+      </div>
       <p className="font-serif text-xl">{defaultTitle(name)}</p>
       {failed && <p role="alert" className="text-sm text-accent">ページを作れませんでした。もう一度お試しください。</p>}
       <button

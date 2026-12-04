@@ -1,5 +1,17 @@
 import { expect, test } from "@playwright/test";
 
+test("新規ページの名前欄に入力中の文字数と上限を表示する", async ({ page }) => {
+  await page.goto("/new");
+  const name = page.getByRole("textbox", { name: /ページに出す名前/ });
+  await expect(page.getByText("0 / 20文字", { exact: true })).toBeVisible();
+  await name.fill("そうた");
+  await expect(page.getByText("3 / 20文字", { exact: true })).toBeVisible();
+  await name.fill("あ".repeat(20));
+  await expect(page.getByText("20 / 20文字", { exact: true })).toBeVisible();
+  await name.clear();
+  await expect(page.getByText("0 / 20文字", { exact: true })).toBeVisible();
+});
+
 test("スマホで曲を並べて保存し、別のブラウザから編集を再開する", async ({ page, browser, context }) => {
   test.slow();
   await page.goto("/");
