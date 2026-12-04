@@ -23,7 +23,7 @@ export default async function TryLikesPage() {
 
   return (
     <main className="flex flex-1 flex-col justify-center gap-6 py-12">
-      <h1 className="font-serif text-3xl">「いいね」を試す</h1>
+      <h1 className="font-serif text-3xl">みなとのページで「いいね」を試す</h1>
       <LikePreviewForm />
     </main>
   );

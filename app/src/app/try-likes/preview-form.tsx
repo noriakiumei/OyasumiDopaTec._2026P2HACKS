@@ -4,8 +4,9 @@ import { useState } from "react";
 import { editPath } from "@/lib/edit-link";
 
 const tracks = [
-  { kind: "song", title: "Pretender", subtitle: "Official髭男dism", comment: "帰り道に何度も聴いた曲。" },
-  { kind: "song", title: "白日", subtitle: "King Gnu", comment: "夜の散歩を思い出す。" },
+  { kind: "song", title: "Pretender", subtitle: "Official髭男dism", source: "itunes", externalId: "1459216694", comment: "友だちとカラオケで最後に歌った曲。" },
+  { kind: "song", title: "白日", subtitle: "King Gnu", source: "itunes", externalId: "1536027148", comment: "夜の散歩に出かけるなら、最初はこの曲。" },
+  { kind: "song", title: "Lemon", subtitle: "米津玄師", source: "itunes", externalId: "1537460612", comment: "放課後、遠回りして帰るときによく聴いた。" },
 ];
 
 export function LikePreviewForm() {
@@ -20,7 +21,7 @@ export function LikePreviewForm() {
       const created = await fetch("/api/pages", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ displayName: "いいねの見本" }),
+        body: JSON.stringify({ displayName: "みなと" }),
       });
       if (!created.ok) throw new Error("Could not create a preview page");
       const { page, editKey }: { page: { id: string }; editKey: string } = await created.json();
@@ -41,20 +42,25 @@ export function LikePreviewForm() {
 
   if (links) {
     return (
-      <div className="space-y-3">
-        <a href={links.view} target="_blank" rel="noopener" className="block rounded-full bg-ink px-6 py-4 text-center font-bold text-paper">見る人の画面を開く</a>
-        <a href={links.edit} target="_blank" rel="noopener" className="block rounded-full border border-line px-6 py-4 text-center">作った人の編集画面を開く</a>
-        <p className="text-sm text-muted">見る人の画面で「いいね」を押し、編集画面で件数を確認します。</p>
+      <div className="space-y-4">
+        <section className="space-y-2">
+          <a href={links.view} target="_blank" rel="noopener" className="block rounded-full bg-ink px-6 py-4 text-center font-bold text-paper">友だちとして公開ページを見る</a>
+          <p className="text-sm text-muted">みなとから届いたリンクを開く場面です。曲に「いいね」を押せます。</p>
+        </section>
+        <section className="space-y-2">
+          <a href={links.edit} target="_blank" rel="noopener" className="block rounded-full border border-line px-6 py-4 text-center">みなととして編集画面を開く</a>
+          <p className="text-sm text-muted">ページを作ったみなとの画面です。曲を編集したり、届いた「いいね」の件数を見たりできます。</p>
+        </section>
       </div>
     );
   }
 
   return (
     <div className="space-y-3">
-      <p>確認用の曲が入ったページを作ります。</p>
+      <p>みなとが「人生を変えた一曲」のページを作り、友だちに送った場面を試せます。</p>
       <button type="button" onClick={createSample} disabled={creating}
         className="w-full rounded-full bg-ink px-6 py-4 font-bold text-paper disabled:opacity-60">
-        {creating ? "作成中…" : "確認用ページを作る"}
+        {creating ? "作成中…" : "みなとのデモで試す"}
       </button>
       {failed && <p role="alert" className="text-sm text-accent">作れませんでした。もう一度お試しください。</p>}
     </div>
