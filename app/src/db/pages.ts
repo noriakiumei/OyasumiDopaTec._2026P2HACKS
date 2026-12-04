@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { hashEditKey, newEditKey, newItemId, newPageId, verifyEditKey } from "@/lib/edit-key";
 import type { CreatePageInput, UpdatePageInput } from "@/lib/page-input";
 import { defaultTitle } from "@/lib/title";
@@ -8,6 +8,12 @@ import { items, pages, topics } from "./schema";
 
 type PageRow = typeof pages.$inferSelect;
 type ItemRow = typeof items.$inferSelect;
+
+function itemIdentity(item: Pick<ItemRow, "kind" | "source" | "externalId" | "title" | "subtitle">) {
+  return item.source && item.externalId
+    ? JSON.stringify([item.kind, item.source, item.externalId])
+    : JSON.stringify([item.kind, item.title, item.subtitle]);
+}
 
 function toPage(row: PageRow, itemRows: ItemRow[]): Page {
   return {
@@ -90,7 +96,7 @@ export async function updatePage(
   editKey: string | null | undefined,
   patch: UpdatePageInput,
 ): Promise<UpdateResult> {
-  const current = await db.query.pages.findFirst({ where: eq(pages.id, id) });
+  const current = await loadPage(db, id);
   if (!current) return { ok: false, reason: "not_found" };
   if (!(await verifyEditKey(editKey, current.editKeyHash))) return { ok: false, reason: "forbidden" };
 
@@ -104,14 +110,28 @@ export async function updatePage(
     .where(and(eq(pages.id, id), eq(pages.editKeyHash, current.editKeyHash)));
 
   if (newItems) {
-    const statements = [
-      updatePageRow,
-      db.delete(items).where(eq(items.pageId, id)),
-      ...newItems.map((item, position) =>
-        db.insert(items).values({ ...item, id: newItemId(), pageId: id, position }),
-      ),
-    ] as const;
-    await db.batch(statements);
+    // 並べ替えや一言の編集で、カードに届いたいいねを失わないようにする。
+    const idsByIdentity = new Map<string, string[]>();
+    for (const item of current.items) {
+      const key = itemIdentity(item);
+      const ids = idsByIdentity.get(key) ?? [];
+      ids.push(item.id);
+      idsByIdentity.set(key, ids);
+    }
+    const updates = newItems.map((item, position) => {
+      const itemId = idsByIdentity.get(itemIdentity(item))?.shift() ?? newItemId();
+      return db.insert(items).values({ ...item, id: itemId, pageId: id, position }).onConflictDoUpdate({
+        target: items.id,
+        set: { ...item, position, updatedAt: now },
+      });
+    });
+    const removedIds = Array.from(idsByIdentity.values()).flat();
+    const statements = [updatePageRow, ...updates] as const;
+    if (removedIds.length > 0) {
+      await db.batch([...statements, db.delete(items).where(and(eq(items.pageId, id), inArray(items.id, removedIds)))]);
+    } else {
+      await db.batch(statements);
+    }
   } else {
     await updatePageRow;
   }

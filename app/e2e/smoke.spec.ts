@@ -151,6 +151,37 @@ test("持ち手を画面端に寄せるとスクロールし、画面外まで�
   await expect(page.getByText("保存済み", { exact: true })).toBeVisible();
 });
 
+test("別のブラウザで押したいいねが、編集画面に一件だけ届く", async ({ page, browser }) => {
+  test.slow();
+  const created = await page.request.post("/api/pages", { data: { displayName: "いいね確認" } });
+  expect(created.status()).toBe(201);
+  const { page: { id }, editKey } = await created.json();
+  const path = `/p/${id}`;
+  const api = `/api/pages/${id}`;
+  const update = await page.request.patch(api, {
+    headers: { "X-Edit-Key": editKey },
+    data: { visibility: "unlisted", items: [{ kind: "song", title: "Pretender" }] },
+  });
+  expect(update.status()).toBe(200);
+  await page.goto(`${path}/edit#key=${editKey}`);
+  await expect(page.getByText("いいね 0件", { exact: true })).toBeVisible();
+
+  const viewer = await browser.newContext();
+  try {
+    const visit = await viewer.newPage();
+    await visit.goto(path);
+    expect((await visit.request.get(`${api}/reactions`)).status()).toBe(404);
+    await visit.getByRole("button", { name: "♡ いいね", exact: true }).click();
+    await expect(visit.getByRole("button", { name: /いいね済み/ })).toBeDisabled();
+    await visit.reload();
+    await expect(visit.getByRole("button", { name: /いいね済み/ })).toBeDisabled();
+    await page.reload();
+    await expect(page.getByText("いいね 1件", { exact: true })).toBeVisible();
+  } finally {
+    await viewer.close();
+  }
+});
+
 test("公開ページに OGP 画像の meta があり、画像が返る", async ({ page, request }) => {
   await page.goto("/p/demo");
   const ogImage = await page.locator('meta[property="og:image"]').getAttribute("content");

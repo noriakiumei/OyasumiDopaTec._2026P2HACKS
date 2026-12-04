@@ -1,19 +1,31 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Suspense } from "react";
+import { notFound } from "next/navigation";
+import { cache, Suspense } from "react";
+import { getDb } from "@/db/client";
+import { getPage } from "@/db/pages";
 import { getPlaceholderPage } from "@/lib/placeholder";
 import { siteUrl } from "@/lib/site-url";
 import type { Item } from "@/lib/types";
+import { LikeButton } from "./like-button";
+
+const getReadablePage = cache(async (id: string) => {
+  const saved = await getPage(await getDb(), id);
+  if (saved) return { page: saved.page, canLike: true };
+  if (id === "demo") return { page: await getPlaceholderPage(id), canLike: false };
+  notFound();
+});
 
 export async function generateMetadata({
   params,
 }: PageProps<"/p/[id]">): Promise<Metadata> {
   const { id } = await params;
-  const page = await getPlaceholderPage(id);
+  const { page } = await getReadablePage(id);
   return {
     metadataBase: await siteUrl(),
     title: page.title,
     description: `${page.displayName}が選んだ、人生を変えた一曲。`,
+    robots: page.visibility === "unlisted" ? { index: false } : undefined,
   };
 }
 
@@ -30,7 +42,7 @@ export default function PublicPage({ params }: PageProps<"/p/[id]">) {
 }
 
 async function PageContent({ id }: { id: string }) {
-  const page = await getPlaceholderPage(id);
+  const { page, canLike } = await getReadablePage(id);
   return (
     <>
       <header className="space-y-2">
@@ -39,7 +51,7 @@ async function PageContent({ id }: { id: string }) {
       </header>
       <ol className="flex flex-col gap-6">
         {page.items.map((item, index) => (
-          <ItemCard key={item.id} item={item} rank={index + 1} />
+          <ItemCard key={item.id} item={item} rank={index + 1} pageId={canLike ? page.id : undefined} />
         ))}
       </ol>
       <footer className="space-y-4 border-t border-line pt-8 text-center">
@@ -55,7 +67,7 @@ async function PageContent({ id }: { id: string }) {
   );
 }
 
-function ItemCard({ item, rank }: { item: Item; rank: number }) {
+function ItemCard({ item, rank, pageId }: { item: Item; rank: number; pageId?: string }) {
   return (
     <li className="flex gap-4 rounded-2xl bg-card p-4 shadow-sm">
       <div
@@ -68,6 +80,7 @@ function ItemCard({ item, rank }: { item: Item; rank: number }) {
         <p className="font-bold">{item.title}</p>
         <p className="text-sm text-muted">{item.subtitle}</p>
         {item.comment && <p className="pt-1 text-sm leading-relaxed">{item.comment}</p>}
+        {pageId && <LikeButton pageId={pageId} itemId={item.id} />}
       </div>
     </li>
   );
