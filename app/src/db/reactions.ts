@@ -1,4 +1,4 @@
-import { and, count, eq, ne, sql } from "drizzle-orm";
+import { and, count, eq, inArray, ne, sql } from "drizzle-orm";
 import type { Db } from "./client";
 import { items, pages, reactions } from "./schema";
 
@@ -15,21 +15,41 @@ export async function preparePreviewReactions(db: D1Database) {
   `).run();
 }
 
+function availableItem(pageId: string, itemId: string) {
+  return and(eq(items.id, itemId), eq(items.pageId, pageId), ne(pages.visibility, "private"));
+}
+
+function findAvailableItem(db: Db, pageId: string, itemId: string) {
+  return db.select({ id: items.id }).from(items)
+    .innerJoin(pages, eq(pages.id, items.pageId)).where(availableItem(pageId, itemId));
+}
+
 export async function addLike(db: Db, pageId: string, itemId: string, visitorId: string) {
-  const available = and(eq(items.id, itemId), eq(items.pageId, pageId), ne(pages.visibility, "private"));
   const added = await db.all<{ itemId: string }>(sql`
     insert into ${reactions} (item_id, visitor_id, kind)
     select ${items.id}, ${visitorId}, 'like' from ${items}
     inner join ${pages} on ${pages.id} = ${items.pageId}
-    where ${available}
+    where ${availableItem(pageId, itemId)}
     on conflict (item_id, visitor_id, kind) do nothing
     returning item_id as itemId
   `);
   if (added.length) return true;
 
   // 同じブラウザからの再送は成功扱い。非公開や別ページの曲は対象外。
-  const [item] = await db.select({ id: items.id }).from(items)
-    .innerJoin(pages, eq(pages.id, items.pageId)).where(available).limit(1);
+  const [item] = await findAvailableItem(db, pageId, itemId);
+  return Boolean(item);
+}
+
+export async function removeLike(db: Db, pageId: string, itemId: string, visitorId: string) {
+  const [removed] = await db.delete(reactions).where(and(
+    inArray(reactions.itemId, findAvailableItem(db, pageId, itemId)),
+    eq(reactions.visitorId, visitorId),
+    eq(reactions.kind, "like"),
+  )).returning({ id: reactions.itemId });
+  if (removed) return true;
+
+  // すでに取り消されている場合も、対象の曲を閲覧できるなら成功扱い。
+  const [item] = await findAvailableItem(db, pageId, itemId);
   return Boolean(item);
 }
 

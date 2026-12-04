@@ -30,6 +30,7 @@ function subscribeToStorage(notify: () => void) {
 
 export function LikeButton({ pageId, itemId }: { pageId: string; itemId: string }) {
   const [state, setState] = useState<"idle" | "sending" | "liked" | "error">("idle");
+  const [sessionLiked, setSessionLiked] = useState<boolean | null>(null);
   const likedKey = `lifebest:liked:${itemId}`;
   const alreadyLiked = useSyncExternalStore(subscribeToStorage, () => {
     try {
@@ -38,24 +39,27 @@ export function LikeButton({ pageId, itemId }: { pageId: string; itemId: string 
       return false;
     }
   }, () => false);
-  const liked = alreadyLiked || state === "liked";
+  const liked = sessionLiked ?? alreadyLiked;
 
-  async function sendLike() {
-    if (liked || state === "sending") return;
+  async function toggleLike() {
+    if (state === "sending") return;
+    const nextLiked = !liked;
     setState("sending");
     try {
       const response = await fetch(`/api/pages/${encodeURIComponent(pageId)}/reactions`, {
-        method: "POST",
+        method: nextLiked ? "POST" : "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ itemId, visitorId: getVisitorId() }),
       });
       if (!response.ok) throw new Error("Like was not accepted");
       try {
-        localStorage.setItem(likedKey, "1");
+        if (nextLiked) localStorage.setItem(likedKey, "1");
+        else localStorage.removeItem(likedKey);
+        setSessionLiked(null);
       } catch {
-        // 今の画面には送信結果を表示する。
+        setSessionLiked(nextLiked);
       }
-      setState("liked");
+      setState(nextLiked ? "liked" : "idle");
     } catch {
       setState("error");
     }
@@ -63,21 +67,20 @@ export function LikeButton({ pageId, itemId }: { pageId: string; itemId: string 
 
   return (
     <div className="space-y-1">
-      <button type="button" onClick={sendLike} disabled={liked || state === "sending"}
-        aria-pressed={liked} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-3 text-sm disabled:opacity-65 aria-pressed:opacity-100">
-        {state !== "sending" && (
-          <span
-            aria-hidden="true"
-            data-liked={liked}
-            data-just-liked={state === "liked"}
-            className="inline-block text-lg leading-none data-[liked=true]:text-pink-600 dark:data-[liked=true]:text-pink-400 motion-safe:data-[just-liked=true]:animate-like-heart"
-          >
-            {liked ? "♥" : "♡"}
-          </span>
-        )}
-        {liked ? "いいね済み" : state === "sending" ? "送信中…" : "いいね"}
+      <button type="button" onClick={toggleLike} disabled={state === "sending"}
+        aria-label="いいね" aria-pressed={liked} aria-busy={state === "sending"}
+        className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-3 text-sm disabled:opacity-65">
+        <span
+          aria-hidden="true"
+          data-liked={liked}
+          data-just-liked={liked && state === "liked"}
+          className="inline-block text-lg leading-none data-[liked=true]:text-pink-600 dark:data-[liked=true]:text-pink-400 motion-safe:data-[just-liked=true]:animate-like-heart"
+        >
+          {liked ? "♥" : "♡"}
+        </span>
+        {liked ? "いいね済み" : "いいね"}
       </button>
-      {state === "error" && <p role="alert" className="text-sm text-accent">送れませんでした。もう一度お試しください。</p>}
+      {state === "error" && <p role="alert" className="text-sm text-accent">いいねを更新できませんでした。もう一度お試しください。</p>}
     </div>
   );
 }

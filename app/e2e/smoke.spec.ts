@@ -164,12 +164,13 @@ test("トップからひな・みなとのデモを開き、曲にいいねで�
     const card = page.getByRole("listitem").first();
     await expect(card).toContainText(firstTrack);
     await expect(card.locator("img")).toHaveAttribute("src", /^https:\/\/is1-ssl\.mzstatic\.com\//);
-    await card.getByRole("button", { name: "いいね", exact: true }).click();
-    await expect(card.getByRole("button", { name: /いいね済み/ })).toBeDisabled();
+    const like = card.getByRole("button", { name: "いいね", exact: true });
+    await like.click();
+    await expect(like).toHaveAttribute("aria-pressed", "true");
   }
 });
 
-test("別のブラウザで押したいいねが、編集画面に一件だけ届く", async ({ page, browser }) => {
+test("別のブラウザからのいいねと取り消しが編集画面に反映される", async ({ page, browser }) => {
   test.slow();
   const created = await page.request.post("/api/pages", { data: { displayName: "いいね確認" } });
   expect(created.status()).toBe(201);
@@ -189,10 +190,23 @@ test("別のブラウザで押したいいねが、編集画面に一件だけ�
     const visit = await viewer.newPage();
     await visit.goto(path);
     expect((await visit.request.get(`${api}/reactions`)).status()).toBe(404);
-    await visit.getByRole("button", { name: "いいね", exact: true }).click();
-    await expect(visit.getByRole("button", { name: /いいね済み/ })).toBeDisabled();
+    const like = visit.getByRole("button", { name: "いいね", exact: true });
+    await like.click();
+    await expect(like).toHaveAttribute("aria-pressed", "true");
     await visit.reload();
-    await expect(visit.getByRole("button", { name: /いいね済み/ })).toBeDisabled();
+    await expect(like).toHaveAttribute("aria-pressed", "true");
+    await page.reload();
+    await expect(page.getByText("いいね 1件", { exact: true })).toBeVisible();
+
+    await like.click();
+    await expect(like).toHaveAttribute("aria-pressed", "false");
+    await visit.reload();
+    await expect(like).toHaveAttribute("aria-pressed", "false");
+    await page.reload();
+    await expect(page.getByText("いいね 0件", { exact: true })).toBeVisible();
+
+    await like.click();
+    await expect(like).toHaveAttribute("aria-pressed", "true");
     await page.reload();
     await expect(page.getByText("いいね 1件", { exact: true })).toBeVisible();
   } finally {
