@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 
 import { GUILD, FORUM_ID, BOT, channels, sent, messages, requests, addMessage, discord } from './fake-discord.mjs';
+import { githubApi, ghRoutes, listen } from './fake-apis.mjs';
 
 // ---------- MCP サーバーを動かす ----------
 
@@ -51,12 +52,14 @@ before(async () => {
     DISCORD_BOT_TOKEN: 'test-token',
     DISCORD_REVIEW_CHANNEL_ID: FORUM_ID,
     DISCORD_MEMBERS: JSON.stringify({ iuti: '111', NoriakiUmei: '222' }),
+    GITHUB_API_URL: await listen(githubApi), // 偽の GitHub に無い PR は 404 になる（本物は読まない）
   });
 });
 
 after(() => {
   proc.kill();
   discord.close();
+  githubApi.close();
 });
 
 // ---------- テスト ----------
@@ -196,6 +199,7 @@ test('PR をつなぐと名前に PR 番号が付き、PR の URL でもその�
   assert.equal(r.created, false);
   assert.equal(r.thread_id, issueThread);
   assert.match(sent.at(-1).content, /^<@111> レビューおねがい〜！⚡/);
+  assert.match(r.mention_error, /404/); // 偽の GitHub に PR #21 が無くても、to の人には届く
   // タイトルが変わっても PR 番号は残る
   await call('sync_issue', { url: `${REPO}/issues/20`, title: 'ガチャ', state: 'open', action: 'edited' });
   assert.equal(channels.get(issueThread).name, '#20 ガチャ（PR #21）');
@@ -210,6 +214,32 @@ test('PR を issue 付きで頼むと、その場で Issue のスレッドにつ
   const n = await call('request_review', { to: ['iuti'], title: 'docs だけ', url: `${REPO}/pull/23`, message: 'm' });
   assert.equal(n.created, true);
   assert.equal(channels.get(n.thread_id).name, 'PR #23 docs だけ');
+});
+
+test('PR のレビュー依頼は、Issue を立てた人と PR を出した人もメンションする（同じ人は1回）', async () => {
+  const API = '/repos/noriakiumei/oyasumidopatec._2026p2hacks';
+  const pr = (n, login, body) => ghRoutes.set(`GET ${API}/pulls/${n}`, () => ({ title: 't', body, user: { login } }));
+  const issue = (n, login) => ghRoutes.set(`GET ${API}/issues/${n}`, () => ({ title: 't', user: { login } }));
+  issue(20, 'NoriakiUmei');
+  // Issue のスレッドにつながった PR：Issue はスレッド名の #20 から探す。PR を出した人は to と同じなので1回だけ
+  pr(21, 'iuti', '本文に Closes は無い');
+  let r = await call('request_review', { to: ['iuti'], title: 'ガチャ', url: `${REPO}/pull/21`, message: '見てね' });
+  assert.equal(r.thread_id, issueThread);
+  assert.deepEqual(r.mentioned, ['iuti', 'noriakiumei']);
+  assert.equal(r.mention_error, undefined);
+  assert.match(sent.at(-1).content, /^<@111> <@222> レビューおねがい〜！⚡/);
+  assert.deepEqual(sent.at(-1).allowed_mentions, { users: ['111', '222'] });
+  // Issue のスレッドが無い PR：本文の Closes #番号 から Issue を探す。知らない人（ボットなど）は not_found に出る
+  pr(24, 'dependabot', 'Closes #20');
+  r = await call('request_review', { to: ['iuti'], title: 'ライブラリ更新', url: `${REPO}/pull/24`, message: 'm' });
+  assert.equal(r.created, true);
+  assert.deepEqual(r.mentioned, ['iuti', 'noriakiumei']);
+  assert.deepEqual(r.not_found, ['dependabot']);
+  // to に入っていても、Issue を立てた人と PR を出した人が同じでも、メンションは1回
+  pr(25, 'NoriakiUmei', 'fixes #20');
+  r = await call('request_review', { to: ['noriakiumei'], title: '三つ目', url: `${REPO}/pull/25`, message: 'm' });
+  assert.deepEqual(r.mentioned, ['noriakiumei']);
+  assert.equal((sent.at(-1).content.match(/<@222>/g) || []).length, 1);
 });
 
 test('Issue を閉じるとスレッドも閉じ、開き直すと開く', async () => {
