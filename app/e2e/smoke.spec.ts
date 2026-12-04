@@ -100,6 +100,57 @@ test("スマホで曲を並べて保存し、別のブラウザから編集を�
   }
 });
 
+test("持ち手を画面端に寄せるとスクロールし、画面外まで曲を移動できる", async ({ page, context }) => {
+  await page.setViewportSize({ width: 393, height: 560 });
+  const created = await page.request.post("/api/pages", { data: { displayName: "スクロール確認" } });
+  expect(created.status()).toBe(201);
+  const { page: { id }, editKey } = await created.json();
+  const titles = ["曲その1", "曲その2", "曲その3", "曲その4", "曲その5"];
+  const seeded = await page.request.patch(`/api/pages/${id}`, {
+    headers: { "X-Edit-Key": editKey },
+    data: { items: titles.map((title) => ({ kind: "song", title })) },
+  });
+  expect(seeded.status()).toBe(200);
+  await page.goto(`/p/${id}/edit#key=${editKey}`);
+  const tracks = page.getByRole("region", { name: "選んだ曲" });
+  const rows = tracks.getByRole("listitem");
+  const lastTrack = titles.at(-1)!;
+  const handle = tracks.getByRole("button", { name: `${lastTrack}の並べ替え用の持ち手` });
+  const cdp = await context.newCDPSession(page);
+
+  await expect(rows).toHaveCount(5);
+  await handle.evaluate((button) => button.scrollIntoView({ block: "center" }));
+  await expect.poll(async () => (await rows.first().boundingBox())?.y).toBeLessThan(0);
+  const beforeUp = await page.evaluate(() => window.scrollY);
+  const bottomHandle = await handle.boundingBox();
+  if (!bottomHandle) throw new Error("The last handle was not laid out");
+  const x = bottomHandle.x + bottomHandle.width / 2;
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: bottomHandle.y + 20 }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: 20 }] });
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThan(beforeUp - 70);
+  await expect(rows.first()).toHaveClass(/ring-accent/);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await expect(rows.first()).toContainText(lastTrack);
+
+  await handle.evaluate((button) => button.scrollIntoView({ block: "start" }));
+  await expect.poll(async () => (await rows.last().boundingBox())?.y).toBeGreaterThan(560);
+  const beforeDown = await page.evaluate(() => window.scrollY);
+  const topHandle = await handle.boundingBox();
+  if (!topHandle) throw new Error("The first handle was not laid out");
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: topHandle.y + 20 }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: 540 }] });
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(beforeDown + 70);
+  await expect(rows.last()).toHaveClass(/ring-accent/);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await expect(rows.last()).toContainText(lastTrack);
+
+  await handle.press("ArrowUp");
+  await expect(rows.nth(3)).toContainText(lastTrack);
+  await tracks.getByRole("button", { name: `${lastTrack}を外す` }).click();
+  await expect(rows).toHaveCount(4);
+  await expect(page.getByText("保存済み", { exact: true })).toBeVisible();
+});
+
 test("公開ページに OGP 画像の meta があり、画像が返る", async ({ page, request }) => {
   await page.goto("/p/demo");
   const ogImage = await page.locator('meta[property="og:image"]').getAttribute("content");
