@@ -1,15 +1,16 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
 import { Suspense } from "react";
-import { getPlaceholderPage } from "@/lib/placeholder";
 import { siteUrl } from "@/lib/site-url";
 import type { Item } from "@/lib/types";
+import { getPublicPage } from "./public-page-data";
 
 export async function generateMetadata({
   params,
 }: PageProps<"/p/[id]">): Promise<Metadata> {
   const { id } = await params;
-  const page = await getPlaceholderPage(id);
+  const page = await getPublicPage(id);
   return {
     metadataBase: await siteUrl(),
     title: page.title,
@@ -30,7 +31,7 @@ export default function PublicPage({ params }: PageProps<"/p/[id]">) {
 }
 
 async function PageContent({ id }: { id: string }) {
-  const page = await getPlaceholderPage(id);
+  const page = await getPublicPage(id);
   return (
     <>
       <header className="space-y-2">
@@ -58,12 +59,14 @@ async function PageContent({ id }: { id: string }) {
 function ItemCard({ item, rank }: { item: Item; rank: number }) {
   return (
     <li className="flex gap-4 rounded-2xl bg-card p-4 shadow-sm">
-      <div
-        className="flex size-20 shrink-0 items-center justify-center rounded-lg bg-line font-serif text-2xl text-muted"
-        aria-hidden
-      >
-        {rank}
-      </div>
+      {item.imageUrl ? (
+        <Image src={item.imageUrl} alt="" width={80} height={80} unoptimized
+          className="size-20 shrink-0 rounded-lg bg-line object-cover" />
+      ) : (
+        <div className="flex size-20 shrink-0 items-center justify-center rounded-lg bg-line font-serif text-2xl text-muted" aria-hidden>
+          {rank}
+        </div>
+      )}
       <div className="min-w-0 space-y-1">
         <p className="font-bold">{item.title}</p>
         <p className="text-sm text-muted">{item.subtitle}</p>
