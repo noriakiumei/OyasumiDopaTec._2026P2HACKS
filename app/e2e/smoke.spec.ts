@@ -151,6 +151,69 @@ test("持ち手を画面端に寄せるとスクロールし、画面外まで�
   await expect(page.getByText("保存済み", { exact: true })).toBeVisible();
 });
 
+test("トップからひな・みなとのデモを開き、曲にいいねできる", async ({ page }) => {
+  for (const [title, firstTrack] of [
+    ["ひなの人生を変えた一曲", "恋人ごっこ"],
+    ["みなとの人生を変えた一曲", "Pretender"],
+  ]) {
+    await page.goto("/");
+    const demos = page.getByRole("region", { name: "デモのページ" });
+    await expect(demos.getByText(firstTrack)).toHaveCount(0);
+    await demos.getByRole("link", { name: title, exact: true }).click();
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    const card = page.getByRole("listitem").first();
+    await expect(card).toContainText(firstTrack);
+    await expect(card.locator("img")).toHaveAttribute("src", /^https:\/\/is1-ssl\.mzstatic\.com\//);
+    const like = card.getByRole("button", { name: "いいね", exact: true });
+    await like.click();
+    await expect(like).toHaveAttribute("aria-pressed", "true");
+  }
+});
+
+test("別のブラウザからのいいねと取り消しが編集画面に反映される", async ({ page, browser }) => {
+  test.slow();
+  const created = await page.request.post("/api/pages", { data: { displayName: "いいね確認" } });
+  expect(created.status()).toBe(201);
+  const { page: { id }, editKey } = await created.json();
+  const path = `/p/${id}`;
+  const api = `/api/pages/${id}`;
+  const update = await page.request.patch(api, {
+    headers: { "X-Edit-Key": editKey },
+    data: { visibility: "unlisted", items: [{ kind: "song", title: "Pretender" }] },
+  });
+  expect(update.status()).toBe(200);
+  await page.goto(`${path}/edit#key=${editKey}`);
+  await expect(page.getByText("いいね 0件", { exact: true })).toBeVisible();
+
+  const viewer = await browser.newContext();
+  try {
+    const visit = await viewer.newPage();
+    await visit.goto(path);
+    expect((await visit.request.get(`${api}/reactions`)).status()).toBe(404);
+    const like = visit.getByRole("button", { name: "いいね", exact: true });
+    await like.click();
+    await expect(like).toHaveAttribute("aria-pressed", "true");
+    await visit.reload();
+    await expect(like).toHaveAttribute("aria-pressed", "true");
+    await page.reload();
+    await expect(page.getByText("いいね 1件", { exact: true })).toBeVisible();
+
+    await like.click();
+    await expect(like).toHaveAttribute("aria-pressed", "false");
+    await visit.reload();
+    await expect(like).toHaveAttribute("aria-pressed", "false");
+    await page.reload();
+    await expect(page.getByText("いいね 0件", { exact: true })).toBeVisible();
+
+    await like.click();
+    await expect(like).toHaveAttribute("aria-pressed", "true");
+    await page.reload();
+    await expect(page.getByText("いいね 1件", { exact: true })).toBeVisible();
+  } finally {
+    await viewer.close();
+  }
+});
+
 test("公開ページに OGP 画像の meta があり、画像が返る", async ({ page, request }) => {
   await page.goto("/p/demo");
   const ogImage = await page.locator('meta[property="og:image"]').getAttribute("content");
