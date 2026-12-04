@@ -25,6 +25,7 @@
 - 型：`src/lib/types.ts`。画面はこの型だけを見て作る
 - テーブル：`src/db/schema.ts`、マイグレーション：`drizzle/`
 - ページを作る・読む・直す：`src/db/pages.ts`（API は `src/app/api/pages/`）
+- Issue キャンバス：`public/issue-canvas.html`（`/issue-canvas.html` で開く）。開くたびに GitHub の Issue を読み、「体験:◯◯」ラベルの列に並べる。列や対象の番号はファイル下の `CONFIG`
 - 仮のデータ：`src/lib/placeholder.ts`（画面を API につなぐ #49・#50 で置きかえる）
 
 ## ページの API
