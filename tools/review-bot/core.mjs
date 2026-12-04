@@ -2,7 +2,7 @@
 // Node 専用の機能は使わない（fetch だけ）。
 
 import { llmConfig } from './llm.mjs';
-import { githubConfig, parseGithubUrl, DEFAULT_REPO } from './github.mjs';
+import { githubConfig, parseGithubUrl, github, DEFAULT_REPO } from './github.mjs';
 import { summarizePr } from './pr-summary.mjs';
 import { postDigest } from './digest.mjs';
 import { splitIssue } from './split.mjs';
@@ -153,7 +153,7 @@ async function resolveThread(cfg, ref) {
 
 function mentionsFor(cfg, logins) {
   const all = logins.some((l) => l.toLowerCase() === 'all');
-  const list = all ? Object.keys(cfg.members) : logins.map((l) => l.replace(/^@/, '').toLowerCase());
+  const list = all ? Object.keys(cfg.members) : [...new Set(logins.map((l) => l.replace(/^@/, '').toLowerCase()))];
   const found = list.filter((l) => cfg.members[l]);
   const notFound = list.filter((l) => !cfg.members[l]);
   return { ids: [...new Set(found.map((l) => cfg.members[l]))], found, notFound };
@@ -268,6 +268,25 @@ async function linkPr(cfg, { number, url, title, author, issues }) {
   return linked;
 }
 
+// PR のレビュー依頼では、PR を出した人と、つながっている Issue を立てた人も呼ぶ（#89）。
+// Issue は、スレッド名の #番号・issue 引数・PR 本文の Closes #番号 から探す。返すのは Issue を立てた人、PR を出した人の順
+const CLOSES = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)/gi;
+const MAX_ISSUES = 3; // Workers の外部リクエストの上限に収める
+
+async function prPeople(cfg, ref, issueNumbers) {
+  const repo = `/repos/${ref.owner}/${ref.repo}`;
+  const pr = await github(cfg.github, 'GET', `${repo}/pulls/${ref.number}`);
+  const numbers = new Set(issueNumbers);
+  for (const m of String(pr.body || '').matchAll(CLOSES)) numbers.add(Number(m[1]));
+  const issues = await Promise.all(
+    [...numbers].slice(0, MAX_ISSUES).map((n) => github(cfg.github, 'GET', `${repo}/issues/${n}`).catch(() => null)),
+  );
+  const issueAuthors = issues.filter((i) => i && !i.pull_request).map((i) => i.user?.login);
+  return [...issueAuthors, pr.user?.login].filter(Boolean);
+}
+
+const issueNumberOf = (x) => Number(String(x ?? '').match(/(\d+)\D*$/)?.[1]) || null;
+
 // LLM の機能のファイル（digest.mjs など）に渡す、Discord を触る関数
 const kit = { discord, channel, threads, findIssueThread, createThread, say, unarchive, githubLogin, threadUrl };
 
@@ -276,6 +295,7 @@ const tools = {
     description: (cfg) =>
       [
         '人の確認が要るとき（マージ前のレビュー、要相談の判断）に、Discord で本人をメンションしてレビュー依頼を送り、その件のスレッドを開く。',
+        'PR のときは、to の人に加えて、つながっている Issue を立てた人と PR を出した人もメンションする（同じ人は1回だけ）。',
         'その件のスレッドが既にあれば（Issue のスレッド、PR がつながった Issue のスレッドを含む）、新しく作らずそこに書く（「直したので見てほしい」など）。',
         '通知が多いと無視されるので、確認が本当に要るときだけ使う。小さな質問は PR・Issue のコメントで聞く。',
         '送ったら、返ってきた thread_url を PR か Issue のコメントに書いておく。',
@@ -296,8 +316,8 @@ const tools = {
       required: ['to', 'title', 'url', 'message'],
     },
     async run(cfg, a) {
-      const { ids, found, notFound } = mentionsFor(cfg, a.to || []);
-      if (!ids.length) throw new Error(`呼べる人がいない（${notFound.join(', ') || '空'}）。呼べる人: ${Object.keys(cfg.members).join(', ')}`);
+      const asked = mentionsFor(cfg, a.to || []);
+      if (!asked.ids.length) throw new Error(`呼べる人がいない（${asked.notFound.join(', ') || '空'}）。呼べる人: ${Object.keys(cfg.members).join(', ')}`);
       const ref = githubRef(a.url);
       // 要約に失敗しても、依頼そのものは送る
       let summary = null;
@@ -305,13 +325,21 @@ const tools = {
       if (ref?.kind === 'pr' && cfg.llm && a.summarize !== false) {
         summary = await summarizePr(cfg, ref).catch((e) => ((summaryError = e.message), null));
       }
-      const content = requestText({ ids, kind: a.kind, title: a.title, url: a.url, message: a.message, from: a.from, summary });
-      const allowed_mentions = { users: ids };
       const ch = await channel(cfg);
       let thread = await findThreadByUrl(cfg, a.url);
       if (!thread && ref?.kind === 'pr' && a.issue) {
         thread = await linkPr(cfg, { number: ref.number, url: a.url, issues: [a.issue] }).then((r) => r[0] || null);
       }
+      // PR なら Issue を立てた人と PR を出した人も呼ぶ。GitHub が読めなくても、to の人への依頼は送る
+      let people = [];
+      let peopleError;
+      if (ref?.kind === 'pr') {
+        const hints = [issueNumberOf(a.issue), issueNumberOf(thread?.name.match(/^#(\d+)/)?.[1])].filter(Boolean);
+        people = await prPeople(cfg, ref, hints).catch((e) => ((peopleError = e.message), []));
+      }
+      const { ids, found, notFound } = mentionsFor(cfg, [...(a.to || []), ...people]);
+      const content = requestText({ ids, kind: a.kind, title: a.title, url: a.url, message: a.message, from: a.from, summary });
+      const allowed_mentions = { users: ids };
       let created = false;
       if (thread) {
         await unarchive(cfg, thread);
@@ -329,6 +357,7 @@ const tools = {
         not_found: notFound,
         summary,
         ...(summaryError ? { summary_error: summaryError } : {}),
+        ...(peopleError ? { mention_error: `Issue を立てた人・PR を出した人を GitHub から読めなかった：${peopleError}` } : {}),
         next: 'thread_url を PR・Issue のコメントに書いておく。返事は read_replies で読む。',
       };
     },
