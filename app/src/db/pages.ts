@@ -56,7 +56,7 @@ export async function createPage(db: Db, input: CreatePageInput): Promise<{ page
     .values({
       id: newPageId(),
       topicId: topic.id,
-      title: defaultTitle(input.displayName),
+      title: defaultTitle(input.displayName, topic.title),
       displayName: input.displayName,
       editKeyHash: await hashEditKey(editKey),
       referrerPageId: input.referrerPageId,

@@ -11,12 +11,14 @@ export const LIMITS = {
 } as const;
 
 const url = z.url({ protocol: /^https$/ }).max(2000);
+const appImagePath = z.string().regex(/^\/(?:person-icons\/[a-z0-9-]+\.svg|api\/pages\/[a-z2-9]{10}\/photos\/[a-f0-9]{32})$/);
+const imageUrl = z.union([url, appImagePath]);
 
 export const itemInput = z.object({
   kind: z.enum(["song", "book", "person", "place", "words"]),
   title: z.string().trim().min(1).max(LIMITS.itemTitle),
   subtitle: z.string().trim().max(LIMITS.itemTitle).default(""),
-  imageUrl: url.nullable().default(null),
+  imageUrl: imageUrl.nullable().default(null),
   previewUrl: url.nullable().default(null),
   source: z.string().max(40).nullable().default(null),
   externalId: z.string().max(200).nullable().default(null),
