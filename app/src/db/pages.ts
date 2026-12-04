@@ -1,9 +1,11 @@
 import { and, asc, eq } from "drizzle-orm";
+import { isDemoPage } from "@/lib/demo-pages";
 import { hashEditKey, newEditKey, newItemId, newPageId, verifyEditKey } from "@/lib/edit-key";
 import type { CreatePageInput, UpdatePageInput } from "@/lib/page-input";
 import { defaultTitle } from "@/lib/title";
 import type { Item, Page } from "@/lib/types";
 import type { Db } from "./client";
+import { seedDemoPages } from "./demo-pages";
 import { items, pages, topics } from "./schema";
 
 type PageRow = typeof pages.$inferSelect;
@@ -74,7 +76,11 @@ export async function getPage(
   id: string,
   editKey?: string | null,
 ): Promise<{ page: Page; canEdit: boolean } | null> {
-  const row = await loadPage(db, id);
+  let row = await loadPage(db, id);
+  if (!row && isDemoPage(id)) {
+    await seedDemoPages(db);
+    row = await loadPage(db, id);
+  }
   if (!row) return null;
   const canEdit = await verifyEditKey(editKey, row.editKeyHash);
   if (row.visibility === "private" && !canEdit) return null;
