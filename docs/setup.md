@@ -10,7 +10,10 @@
    git clone <このリポジトリのURL>
    ```
 
-4. 使う AI エージェントに、レビュー依頼ボットの URL（オンボーディング資料にある）を1回登録する。登録の仕方は `tools/review-bot/README.md`
+4. GitHub CLI を入れて `gh auth login` でログインする（AI が Issue・PR を扱うのに使う）
+5. 使う AI に、大学の Google アカウントをつなぐ（Drive・ドキュメント・スプレッドシート・スライド。要件や企画書を読むため）。Claude なら設定のコネクタから
+6. 使う AI エージェントに、レビュー依頼ボットの URL（オンボーディング資料にある）を1回登録する。登録の仕方は `tools/review-bot/README.md`
+7. AI に「AGENTS.md を読んで、次のタスクをやって」と頼む
 
 ## 技術スタック別
 
