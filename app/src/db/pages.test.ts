@@ -27,6 +27,17 @@ const song = (title: string) => ({
 });
 
 describe("ページの保存", () => {
+  it("新しいデータベースからも、2つの閲覧専用デモを重複なく読める", async () => {
+    const [first, second] = await Promise.all([getPage(db, "demo"), getPage(db, "demo-night")]);
+    expect(first?.page).toMatchObject({ title: "ひなの人生を変えた一曲", visibility: "public" });
+    expect(second?.page).toMatchObject({ title: "みなとの人生を変えた一曲", visibility: "public" });
+    expect(first?.page.items.map((item) => item.title)).toEqual(["恋人ごっこ", "ブルーアンバー", "しわあわせ"]);
+    expect(second?.page.items.map((item) => item.title)).toEqual(["Pretender", "白日", "Lemon"]);
+    expect(await getPage(db, "demo", "任意の鍵")).toMatchObject({ canEdit: false });
+    expect(await updatePage(db, "demo", "任意の鍵", { title: "変更" })).toEqual({ ok: false, reason: "forbidden" });
+    expect((await getPage(db, "demo"))?.page).toEqual(first?.page);
+  });
+
   it("作る→読む→直す が通る", async () => {
     const { page, editKey } = await createPage(db, {
       displayName: "はやて",

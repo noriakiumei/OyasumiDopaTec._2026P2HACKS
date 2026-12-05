@@ -1,5 +1,5 @@
 import { ImageResponse } from "next/og";
-import { getPlaceholderPage } from "@/lib/placeholder";
+import { getPublicPage } from "./public-page-data";
 
 // Cloudflare で OGP 画像が作れるかを確かめるための仮の画像。
 // 本番の見た目と日本語フォントは #51 で作る。
@@ -9,7 +9,7 @@ export const contentType = "image/png";
 
 export default async function Image({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const page = await getPlaceholderPage(id);
+  const page = await getPublicPage(id);
   return new ImageResponse(
     (
       <div

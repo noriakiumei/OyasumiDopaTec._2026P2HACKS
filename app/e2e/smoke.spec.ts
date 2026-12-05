@@ -151,6 +151,27 @@ test("持ち手を画面端に寄せるとスクロールし、画面外まで�
   await expect(page.getByText("保存済み", { exact: true })).toBeVisible();
 });
 
+test("トップから2つのデモを開いて、曲とジャケット、一言を見られる", async ({ page }) => {
+  for (const [title, songs, comment] of [
+    ["ひなの人生を変えた一曲", ["恋人ごっこ", "ブルーアンバー", "しわあわせ"], "帰りの電車で、降りる駅まで何度も聴いた。"],
+    ["みなとの人生を変えた一曲", ["Pretender", "白日", "Lemon"], "友だちとカラオケで最後に歌った曲。"],
+  ] as const) {
+    await page.goto("/");
+    const demos = page.getByRole("region", { name: "デモのページ" });
+    for (const song of songs) await expect(demos.getByText(song, { exact: false })).toHaveCount(0);
+    await demos.getByRole("link", { name: title, exact: true }).click();
+    await expect(page.getByRole("heading", { name: title })).toBeVisible({ timeout: 15_000 });
+    const tracks = page.getByRole("listitem");
+    await expect(tracks).toHaveCount(3);
+    for (const [index, song] of songs.entries()) {
+      await expect(tracks.nth(index)).toContainText(song);
+      await expect(tracks.nth(index).locator("img")).toHaveAttribute("src", /^https:\/\/is1-ssl\.mzstatic\.com\//);
+    }
+    await expect(tracks.first()).toContainText(comment);
+    await expect(page.getByRole("link", { name: "自分のページをつくる" })).toHaveAttribute("href", "/new");
+  }
+});
+
 test("公開ページに OGP 画像の meta があり、画像が返る", async ({ page, request }) => {
   await page.goto("/p/demo");
   const ogImage = await page.locator('meta[property="og:image"]').getAttribute("content");
