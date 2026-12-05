@@ -2,6 +2,7 @@ import Image from "next/image";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { LIMITS } from "@/lib/page-input";
 import type { Item } from "@/lib/types";
+import { PersonAvatar } from "./person-avatar";
 
 const holdDelay = 180;
 const moveThreshold = 6;
@@ -20,7 +21,12 @@ type Drag = {
 };
 type LiftedCard = { from: number; target: number; offsetY: number };
 
-export function TrackList({ items, onChange }: { items: Item[]; onChange: (items: Item[]) => void }) {
+export function TrackList({ items, onChange, isPerson = false, editKey }: {
+  items: Item[];
+  onChange: (items: Item[]) => void;
+  isPerson?: boolean;
+  editKey?: string;
+}) {
   const list = useRef<HTMLOListElement>(null);
   const drag = useRef<Drag>(null);
   const [lifted, setLifted] = useState<LiftedCard>();
@@ -129,10 +135,10 @@ export function TrackList({ items, onChange }: { items: Item[]; onChange: (items
   return (
     <section aria-labelledby="selected-tracks-heading" className="space-y-3">
       <div className="flex items-baseline justify-between gap-2">
-        <h2 id="selected-tracks-heading" className="font-serif text-xl">選んだ曲</h2>
-        <p className="text-sm text-muted">{items.length} / {LIMITS.items} 曲</p>
+        <h2 id="selected-tracks-heading" className="font-serif text-xl">{isPerson ? "選んだ人" : "選んだ曲"}</h2>
+        <p className="text-sm text-muted">{items.length} / {LIMITS.items} {isPerson ? "人" : "曲"}</p>
       </div>
-      {items.length === 0 && <p className="rounded-xl border border-dashed border-line p-4 text-sm text-muted">お試し曲や「曲を探す」から曲を追加できます。</p>}
+      {items.length === 0 && <p className="rounded-xl border border-dashed border-line p-4 text-sm text-muted">{isPerson ? "名前を入力して大切な人を追加できます。" : "お試し曲や「曲を探す」から曲を追加できます。"}</p>}
       {items.length > 1 && <>
         <p className="text-sm text-muted">左上の持ち手を上下にドラッグして並べ替えられます。</p>
         <p id="track-sort-keyboard" className="sr-only">キーボードでは持ち手にフォーカスして上下の矢印キーを押します。</p>
@@ -155,17 +161,30 @@ export function TrackList({ items, onChange }: { items: Item[]; onChange: (items
                   onPointerCancel={cancel} onLostPointerCapture={cancel} onContextMenu={(event) => event.preventDefault()}>
                   <span aria-hidden="true">⠿</span>
                 </button>}
-                {item.imageUrl && <Image unoptimized draggable={false} src={item.imageUrl} alt="" width={index === 0 ? 64 : 40} height={index === 0 ? 64 : 40} className="shrink-0 rounded-md" />}
+                {isPerson ? <PersonAvatar imageUrl={item.imageUrl} editKey={editKey} size={index === 0 ? 64 : 40} label={`${item.title}の画像`} /> : item.imageUrl && <Image unoptimized draggable={false} src={item.imageUrl} alt="" width={index === 0 ? 64 : 40} height={index === 0 ? 64 : 40} className="shrink-0 rounded-md" />}
                 <div className="min-w-0 flex-1 wrap-anywhere">
-                  {index === 0 && <p className="text-xs font-bold text-accent">いちばんの一曲</p>}
+                  {index === 0 && <p className="text-xs font-bold text-accent">{isPerson ? "いちばん大切な人" : "いちばんの一曲"}</p>}
                   <p className={index === 0 ? "font-serif text-xl font-bold" : "font-bold"}>{item.title}</p>
                   {item.subtitle && <p className="text-sm text-muted">{item.subtitle}</p>}
                 </div>
                 <button type="button" aria-label={`${item.title}を外す`} className="min-h-11 shrink-0 self-start px-2 text-sm text-muted underline"
                   onClick={() => onChange(items.filter((track) => track.id !== item.id))}>外す</button>
               </div>
+              {isPerson && <label className="flex flex-col gap-1 text-sm">
+                <span className="text-muted">公開ページでの名前の表示</span>
+                <select aria-label={`${item.title}の名前の表示`} value={item.personDisplay ?? "name"}
+                  onChange={(event) => {
+                    const personDisplay = event.target.value as NonNullable<Item["personDisplay"]>;
+                    onChange(items.map((entry) => entry.id === item.id ? { ...entry, personDisplay } : entry));
+                  }}
+                  className="min-h-11 rounded-lg border border-line bg-paper px-3">
+                  <option value="name">名前を表示</option>
+                  <option value="initials">イニシャルで表示</option>
+                  <option value="hidden">名前を出さない</option>
+                </select>
+              </label>}
               <label className="block space-y-1 text-sm">
-                <span className="flex justify-between gap-2 text-muted"><span>一言</span><span>{item.comment.length} / {LIMITS.comment}</span></span>
+                <span className="flex justify-between gap-2 text-muted"><span>{isPerson ? "思い出の一言" : "一言"}</span><span>{item.comment.length} / {LIMITS.comment}</span></span>
                 <textarea aria-label={`${item.title}への一言`} value={item.comment} maxLength={LIMITS.comment} rows={2}
                   className="block w-full resize-y rounded-lg border border-line bg-paper px-3 py-2 text-base"
                   onChange={(event) => {
