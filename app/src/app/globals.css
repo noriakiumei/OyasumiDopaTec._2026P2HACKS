@@ -29,6 +29,13 @@
   --color-line: var(--line);
   --font-sans: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", system-ui, sans-serif;
   --font-serif: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif;
+  --animate-like-heart: like-heart 320ms ease-out;
+
+  @keyframes like-heart {
+    0%, 100% { transform: scale(1); }
+    40% { transform: scale(1.35); }
+    70% { transform: scale(0.95); }
+  }
 }
 
 body {

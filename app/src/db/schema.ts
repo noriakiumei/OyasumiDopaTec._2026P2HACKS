@@ -1,5 +1,5 @@
 import { relations, sql } from "drizzle-orm";
-import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 // 時刻は UNIX 秒（D1 の integer）で持つ。
 const timestamps = {
@@ -74,6 +74,13 @@ export const items = sqliteTable(
     index("items_external_idx").on(t.source, t.externalId),
   ],
 );
+
+export const reactions = sqliteTable("reactions", {
+  itemId: text("item_id").notNull().references(() => items.id, { onDelete: "cascade" }),
+  visitorId: text("visitor_id").notNull(),
+  kind: text("kind", { enum: ["like"] }).notNull().default("like"),
+  createdAt: timestamps.createdAt,
+}, (table) => [primaryKey({ columns: [table.itemId, table.visitorId, table.kind] })]);
 
 export const pagesRelations = relations(pages, ({ many, one }) => ({
   items: many(items),

@@ -20,7 +20,7 @@ type Drag = {
 };
 type LiftedCard = { from: number; target: number; offsetY: number };
 
-export function TrackList({ items, onChange }: { items: Item[]; onChange: (items: Item[]) => void }) {
+export function TrackList({ items, likes, onChange }: { items: Item[]; likes?: Record<string, number>; onChange: (items: Item[]) => void }) {
   const list = useRef<HTMLOListElement>(null);
   const drag = useRef<Drag>(null);
   const [lifted, setLifted] = useState<LiftedCard>();
@@ -173,6 +173,7 @@ export function TrackList({ items, onChange }: { items: Item[]; onChange: (items
                     onChange(items.map((track) => track.id === item.id ? { ...track, comment } : track));
                   }} />
               </label>
+              {likes && <p className="text-sm text-muted">いいね {likes[item.id] ?? 0}件</p>}
             </li>
           );
         })}

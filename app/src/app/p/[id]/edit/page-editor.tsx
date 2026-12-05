@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { trialTracks } from "@/lib/demo-pages";
 import { editPath, getEditKey, rememberEditKey } from "@/lib/edit-link";
 import type { MusicTrack } from "@/lib/music";
 import { LIMITS, type UpdatePageInput } from "@/lib/page-input";
@@ -10,11 +11,6 @@ import { MusicSearch } from "./music-search";
 import { TrackList } from "./track-list";
 
 const saveDelay = 600;
-const trialTracks: MusicTrack[] = [
-  { trackId: 1459216694, title: "Pretender", artist: "Official髭男dism", artworkUrl: null, previewUrl: null },
-  { trackId: 1536027148, title: "白日", artist: "King Gnu", artworkUrl: null, previewUrl: null },
-  { trackId: 1537460612, title: "Lemon", artist: "米津玄師", artworkUrl: null, previewUrl: null },
-];
 
 type Loaded = { page: Page; key: string };
 type Draft = Pick<Page, "title" | "items">;
@@ -76,10 +72,34 @@ function Editor({ page, editKey }: { page: Page; editKey: string }) {
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const [copy, setCopy] = useState<"copied" | "manual">();
+  const [likes, setLikes] = useState<Record<string, number>>();
   const { title, items } = draft;
   const dirty = title !== saved.title || items !== saved.items;
   const blankTitle = !title.trim();
   const remaining = LIMITS.items - items.length;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function refreshLikes() {
+      try {
+        const response = await fetch(`/api/pages/${encodeURIComponent(page.id)}/reactions`, {
+          headers: { "X-Edit-Key": editKey },
+          signal: controller.signal,
+        });
+        if (!response.ok) return;
+        const { counts }: { counts: Record<string, number> } = await response.json();
+        if (!controller.signal.aborted) setLikes(counts);
+      } catch {
+        // 次に画面を開くときに件数を読み直す。
+      }
+    }
+    void refreshLikes();
+    window.addEventListener("focus", refreshLikes);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", refreshLikes);
+    };
+  }, [editKey, page.id]);
   const selectedTrackIds = items.filter((item) => item.source === "itunes").map((item) => Number(item.externalId));
 
   useEffect(() => {
@@ -189,11 +209,14 @@ function Editor({ page, editKey }: { page: Page; editKey: string }) {
         </ul>
       </section>
 
-      <TrackList items={items} onChange={(next) => setDraft((current) => ({ ...current, items: next }))} />
+      <TrackList items={items} likes={likes} onChange={(next) => setDraft((current) => ({ ...current, items: next }))} />
 
       <MusicSearch selectedTrackIds={selectedTrackIds} remainingSlots={remaining} onSelect={addMusicTrack} />
 
       <section className="space-y-3 border-t border-line pt-5">
+        {page.visibility !== "private" && <Link href={`/p/${encodeURIComponent(page.id)}`} className="block text-center underline">
+          閲覧ページを開く
+        </Link>}
         <button type="button" onClick={copyLink} className="min-h-11 w-full rounded-full border border-line bg-card px-4 font-bold">
           編集用のリンクをコピー
         </button>

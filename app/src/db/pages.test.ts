@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Db } from "./client";
 import { createPage, getPage, UnknownTopicError, updatePage } from "./pages";
+import { addLike, getLikeCounts } from "./reactions";
 import { createTestDb } from "./test-db";
 
 let db: Db;
@@ -27,6 +28,32 @@ const song = (title: string) => ({
 });
 
 describe("ページの保存", () => {
+  it("いいねはブラウザごとに一度だけ数え、曲順と一言を変えても残る", async () => {
+    const { page, editKey } = await createPage(db, { displayName: "テスト", topicId: "life-changing-song", referrerPageId: null });
+    const saved = await updatePage(db, page.id, editKey, { items: [song("Pretender"), song("白日")] });
+    if (!saved.ok) throw new Error("Test page setup failed");
+    const [first] = saved.page.items;
+    expect(await addLike(db, page.id, first.id, "a".repeat(32))).toBe(false);
+    expect(await updatePage(db, page.id, editKey, { visibility: "unlisted" })).toMatchObject({ ok: true });
+    expect(await addLike(db, "other-page", first.id, "a".repeat(32))).toBe(false);
+    expect(await Promise.all([
+      addLike(db, page.id, first.id, "a".repeat(32)),
+      addLike(db, page.id, first.id, "a".repeat(32)),
+      addLike(db, page.id, first.id, "b".repeat(32)),
+    ])).toEqual([true, true, true]);
+    expect(await getLikeCounts(db, page.id)).toEqual({ [first.id]: 2 });
+
+    const reordered = await updatePage(db, page.id, editKey, {
+      items: [song("白日"), { ...song("Pretender"), comment: "よく聴いた曲" }],
+    });
+    expect(reordered.ok && reordered.page.items[1].id).toBe(first.id);
+    expect(await getLikeCounts(db, page.id)).toEqual({ [first.id]: 2 });
+
+    await updatePage(db, page.id, editKey, { items: [song("白日")] });
+    expect(await addLike(db, page.id, first.id, "a".repeat(32))).toBe(false);
+    expect(await getLikeCounts(db, page.id)).toEqual({});
+  });
+
   it("作る→読む→直す が通る", async () => {
     const { page, editKey } = await createPage(db, {
       displayName: "はやて",
