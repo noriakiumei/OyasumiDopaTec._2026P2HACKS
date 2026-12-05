@@ -24,7 +24,7 @@ Claude でも Codex でも、MCP が使えるエージェントなら同じよ�
 
 ## Issue ごとのスレッド
 
-`.github/workflows/nemu.yml` が、Issue と PR の動きに合わせて NEMU を呼ぶ。
+見る側のリポジトリ（2026-12-05 から本番の [p2hacks2026/pre-06](https://github.com/p2hacks2026/pre-06)）の `.github/workflows/nemu.yml` が、Issue と PR の動きに合わせて NEMU を呼ぶ。このリポジトリのワークフローは外した。
 
 - Issue が開く → `#12 タイトル` のスレッドが立つ（メンションなし）。タイトルが変わると名前も変わり、Issue を閉じると閉じ、開き直すと開く
 - PR が開く → 本文の `Closes #12` から Issue のスレッドを見つけ、PR ができたことを書き、名前を `#12 タイトル（PR #13）` にする。以後 PR の URL でもこのスレッドが見つかる
