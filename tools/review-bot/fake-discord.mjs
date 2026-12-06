@@ -68,7 +68,7 @@ export const discord = createServer(async (req, res) => {
   }
   if (req.method === 'POST' && p === `/channels/${FORUM_ID}/threads`) {
     const id = String(nextId++);
-    const t = { id, type: 11, guild_id: GUILD, parent_id: FORUM_ID, name: body.name, thread_metadata: { archived: false } };
+    const t = { id, type: 11, guild_id: GUILD, parent_id: FORUM_ID, name: body.name, applied_tags: body.applied_tags || [], thread_metadata: { archived: false } };
     channels.set(id, t);
     nextId--; // 最初のメッセージの ID はスレッド ID と同じ
     sent.push(addMessage(id, BOT, body.message));
@@ -112,6 +112,11 @@ export const discord = createServer(async (req, res) => {
         if (c.thread_metadata.archived) return send(400, { message: 'Thread is archived' });
         c.name = body.name;
       }
+      if (body.applied_tags !== undefined) {
+        if (c.thread_metadata.archived) return send(400, { message: 'Thread is archived' });
+        c.applied_tags = body.applied_tags;
+      }
+      if (body.available_tags !== undefined) c.available_tags = body.available_tags.map((t) => ({ ...t, id: t.id || String(nextId++) }));
       if (body.archived !== undefined) c.thread_metadata.archived = body.archived;
     }
     return send(200, c);
