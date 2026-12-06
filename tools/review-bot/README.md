@@ -16,7 +16,7 @@ Claude でも Codex でも、MCP が使えるエージェントなら同じよ�
 | `close_review` | 一言書いてスレッドを閉じる |
 | `list_reviews` | 開いているスレッドの一覧（スレッド名から Issue・PR の URL を出す。返信は読まない） |
 | `split_issue` | 大きい Issue を 1 PR の大きさのサブタスクに分ける案を AI が作る（見積もり・順番・担当候補）。ふだんは「分解」ラベルで Actions が呼ぶ |
-| `sync_issue` | Issue のスレッドを Issue に合わせる（無ければ立てる・名前を変える・閉じる・開く）。ふだんは GitHub Actions が呼ぶ |
+| `sync_issue` | Issue のスレッドを Issue に合わせる（無ければ立てる・名前を変える・閉じる・開く・状態のタグ「着手できる・進行中・待ち・要相談」を付け替える）。ふだんは GitHub Actions が呼ぶ |
 | `link_pr` | PR を Issue のスレッドにつなぐ。ふだんは GitHub Actions が呼ぶ |
 | `post_digest` | チーム全体へのお知らせ（ダイジェスト・見回りの結果）を書く。文は呼ぶ側（Dot など）が作る。文の中の `#12` は GitHub へのリンクになる。`DISCORD_DIGEST_CHANNEL_ID` があればそのチャンネル、無ければフォーラムの「ダイジェスト」スレッド |
 

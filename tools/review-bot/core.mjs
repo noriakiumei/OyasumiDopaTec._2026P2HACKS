@@ -128,10 +128,11 @@ async function findIssueThread(cfg, number) {
   return (await threads(cfg)).find((t) => nameMatches(t.name, { kind: 'issue', number })) || null;
 }
 
-async function createThread(cfg, name, message) {
+async function createThread(cfg, name, message, appliedTags) {
   const ch = await channel(cfg);
   if (ch.type === FORUM) {
-    return discord(cfg, 'POST', `/channels/${cfg.channelId}/threads`, { name: clip(name, 100), auto_archive_duration: 10080, message });
+    const tags = appliedTags ? { applied_tags: appliedTags } : {};
+    return discord(cfg, 'POST', `/channels/${cfg.channelId}/threads`, { name: clip(name, 100), auto_archive_duration: 10080, message, ...tags });
   }
   const msg = await discord(cfg, 'POST', `/channels/${cfg.channelId}/messages`, message);
   return discord(cfg, 'POST', `/channels/${cfg.channelId}/messages/${msg.id}/threads`, { name: clip(name, 100), auto_archive_duration: 10080 });
@@ -139,6 +140,51 @@ async function createThread(cfg, name, message) {
 
 const say = (cfg, thread, content, allowed_mentions = { parse: [] }) =>
   discord(cfg, 'POST', `/channels/${thread.id}/messages`, { content: clip(content, 2000), allowed_mentions });
+
+// ---------- 状態タグ ----------
+// Issue のスレッドに、Issue マップ（pre-06 の tools/issue-canvas）と同じ状態のタグを1つ付ける。状態は呼ぶ側（GitHub Actions）が決める。
+// Discord の絞り込みは「選んだタグのどれかが付いた投稿」を出すだけで除外ができないので、「待ち」を外して見たいときは
+// 「着手できる」「進行中」「要相談」を選ぶ。タグがフォーラムに無ければ足す（名前で探すので、人が名前を変えたらここも変える）
+export const STATUS = {
+  ready: { name: '着手できる', emoji: '🟢' },
+  wip: { name: '進行中', emoji: '🔨' },
+  wait: { name: '待ち', emoji: '⏳' },
+  decision: { name: '要相談', emoji: '💬' },
+};
+
+const tagIds = (tags) => Object.fromEntries(Object.entries(STATUS).map(([k, s]) => [k, tags.find((t) => t.name === s.name)?.id]));
+
+// 状態 → タグ ID。フォーラムでなければ null
+async function statusTags(cfg) {
+  let ch = await channel(cfg);
+  if (ch.type !== FORUM) return null;
+  const missingIn = (tags) => Object.values(STATUS).filter((s) => !tags.some((t) => t.name === s.name));
+  if (!missingIn(ch.available_tags || []).length) return tagIds(ch.available_tags);
+  // 覚えているチャンネルは古いことがある（人がタグを足した・名前を変えた）。足す前に読み直して、人のタグを消さない
+  ch = await discord(cfg, 'GET', `/channels/${cfg.channelId}`);
+  channelCache.set(cfg.channelId, ch);
+  const tags = ch.available_tags || [];
+  const missing = missingIn(tags);
+  if (!missing.length) return tagIds(tags);
+  const keep = tags.map(({ id, name, moderated, emoji_id, emoji_name }) => ({ id, name, moderated, emoji_id, emoji_name }));
+  const add = missing.map((s) => ({ name: s.name, emoji_name: s.emoji, moderated: false }));
+  const updated = await discord(cfg, 'PATCH', `/channels/${cfg.channelId}`, { available_tags: [...keep, ...add] });
+  channelCache.set(cfg.channelId, updated);
+  return tagIds(updated.available_tags || []);
+}
+
+// 状態のタグを付け替える（ほかのタグは残す。1つのスレッドに付けられるのは5つまで）。変えたら true
+async function setStatus(cfg, thread, key) {
+  const ids = await statusTags(cfg);
+  if (!ids?.[key]) return false;
+  const all = Object.values(ids);
+  const applied = thread.applied_tags || [];
+  const next = [ids[key], ...applied.filter((id) => !all.includes(id))].slice(0, 5);
+  if (next.length === applied.length && next.every((id) => applied.includes(id))) return false;
+  await discord(cfg, 'PATCH', `/channels/${thread.id}`, { applied_tags: next });
+  thread.applied_tags = next;
+  return true;
+}
 
 // thread 引数は、スレッド ID・Discord のスレッド URL・PR や Issue の URL のどれでもよい
 async function resolveThread(cfg, ref) {
@@ -489,7 +535,7 @@ const tools = {
 
   sync_issue: {
     description: () =>
-      'Issue のスレッドを Issue に合わせる。無ければ立て（メンションなし）、タイトルが変われば名前を変え、Issue が閉じたら閉じ、開き直したら開く。ふだんは GitHub Actions が呼ぶ。',
+      'Issue のスレッドを Issue に合わせる。無ければ立て（メンションなし）、タイトルが変われば名前を変え、Issue が閉じたら閉じ、開き直したら開く。status を渡すと状態のタグも合わせる。ふだんは GitHub Actions が呼ぶ。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -498,7 +544,12 @@ const tools = {
         state: { type: 'string', enum: ['open', 'closed'], description: 'Issue の状態' },
         author: { type: 'string', description: 'Issue を作った人の GitHub ログイン名' },
         body: { type: 'string', description: 'Issue の本文（最初のほうだけ載せる）' },
-        action: { type: 'string', description: 'GitHub のイベントの action（opened・edited・closed・reopened）' },
+        action: { type: 'string', description: 'GitHub のイベントの action（opened・edited・closed・reopened・assigned など）' },
+        status: {
+          type: 'string',
+          enum: Object.keys(STATUS),
+          description: 'Issue マップと同じ状態（ready＝着手できる、wip＝進行中、wait＝待ち、decision＝要相談）。渡すとスレッドのタグを合わせる。省くとタグは触らない',
+        },
       },
       required: ['url', 'title', 'state'],
     },
@@ -508,9 +559,11 @@ const tools = {
       const ch = await channel(cfg);
       let thread = await findIssueThread(cfg, ref.number);
       const base = `#${ref.number} ${a.title}`;
+      if (a.status && !STATUS[a.status]) throw new Error(`status は ${Object.keys(STATUS).join('・')} のどれか: ${a.status}`);
       if (!thread) {
         if (a.state === 'closed') return { thread_id: null, action: 'none' };
-        thread = await createThread(cfg, base, { content: issueText(ref.number, a), allowed_mentions: { parse: [] } });
+        const tag = a.status ? (await statusTags(cfg))?.[a.status] : null;
+        thread = await createThread(cfg, base, { content: issueText(ref.number, a), allowed_mentions: { parse: [] } }, tag ? [tag] : undefined);
         return { thread_id: thread.id, thread_url: threadUrl(ch.guild_id, thread.id), action: 'created' };
       }
       const actions = [];
@@ -533,6 +586,8 @@ const tools = {
         if (a.action === 'reopened') await say(cfg, thread, NEMU.issueReopened);
         actions.push('reopened');
       }
+      // 閉じたスレッドはタグを変えられないので、開いている Issue だけ
+      if (a.status && a.state !== 'closed' && (await setStatus(cfg, thread, a.status))) actions.push(`tagged:${STATUS[a.status].name}`);
       return { thread_id: thread.id, thread_url: threadUrl(ch.guild_id, thread.id), action: actions.join(',') || 'none' };
     },
   },

@@ -258,6 +258,36 @@ test('Issue を閉じるとスレッドも閉じ、開き直すと開く', async
   assert.equal(none.action, 'none');
 });
 
+test('状態のタグ：status を渡すと Issue マップと同じ状態のタグを付け替え、人が付けたタグは残す', async () => {
+  const forum = channels.get(FORUM_ID);
+  forum.available_tags = [{ id: '50', name: 'バグ', moderated: false, emoji_id: null, emoji_name: null }];
+  const tagName = (id) => channels.get(FORUM_ID).available_tags.find((t) => t.id === id)?.name;
+  const tags = (thread) => channels.get(thread).applied_tags.map(tagName);
+  const sync = (n, more) => call('sync_issue', { url: `${REPO}/issues/${n}`, title: 'タグ', state: 'open', action: 'edited', ...more });
+  // status を渡さない（古い呼び方）ときはタグを触らない
+  const old = await sync(30, { action: 'opened' });
+  assert.deepEqual(channels.get(old.thread_id).applied_tags, []);
+  // 立てるときに付ける。フォーラムに無いタグは足す（もとのタグは残す）
+  const r = await sync(31, { action: 'opened', status: 'wait' });
+  const t = r.thread_id;
+  assert.deepEqual(tags(t), ['待ち']);
+  assert.deepEqual(channels.get(FORUM_ID).available_tags.map((x) => x.name), ['バグ', '着手できる', '進行中', '待ち', '要相談']);
+  channels.get(t).applied_tags.push('50'); // 人が付けたタグ
+  assert.equal((await sync(31, { status: 'ready' })).action, 'tagged:着手できる');
+  assert.deepEqual(tags(t), ['着手できる', 'バグ']);
+  assert.equal((await sync(31, { status: 'ready' })).action, 'none');
+  await sync(31, { status: 'wip' });
+  assert.deepEqual(tags(t), ['進行中', 'バグ']);
+  // 7日書き込みがなく Discord が閉じたスレッドでも、開いて付け替える
+  channels.get(t).thread_metadata.archived = true;
+  await sync(31, { status: 'decision' });
+  assert.deepEqual(tags(t), ['要相談', 'バグ']);
+  // 閉じた Issue のタグは触らない。知らない status はエラー
+  await call('sync_issue', { url: `${REPO}/issues/31`, title: 'タグ', state: 'closed', action: 'closed', status: 'ready' });
+  assert.deepEqual(tags(t), ['要相談', 'バグ']);
+  assert.match((await sync(31, { status: 'review' })).error, /status は/);
+});
+
 test('設定が無いときは、道具がエラーで設定の仕方を返す', async () => {
   const p = start({});
   const r = await call('list_reviews', {}, p);
