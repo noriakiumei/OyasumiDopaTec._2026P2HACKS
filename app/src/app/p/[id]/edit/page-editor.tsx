@@ -8,6 +8,7 @@ import { LIMITS, type UpdatePageInput } from "@/lib/page-input";
 import type { Item, Page } from "@/lib/types";
 import { MusicSearch } from "./music-search";
 import { TrackList } from "./track-list";
+import { PersonForm } from "./person-form";
 
 const saveDelay = 600;
 const trialTracks: MusicTrack[] = [
@@ -17,7 +18,7 @@ const trialTracks: MusicTrack[] = [
 ];
 
 type Loaded = { page: Page; key: string };
-type Draft = Pick<Page, "title" | "items">;
+type Draft = Pick<Page, "title" | "items" | "visibility">;
 
 export function PageEditor({ id }: { id: string }) {
   const [result, setResult] = useState<Loaded | "missing" | "error">();
@@ -77,7 +78,8 @@ function Editor({ page, editKey }: { page: Page; editKey: string }) {
   const [failed, setFailed] = useState(false);
   const [copy, setCopy] = useState<"copied" | "manual">();
   const { title, items } = draft;
-  const dirty = title !== saved.title || items !== saved.items;
+  const isPerson = page.topicId === "life-changing-person";
+  const dirty = title !== saved.title || items !== saved.items || draft.visibility !== saved.visibility;
   const blankTitle = !title.trim();
   const remaining = LIMITS.items - items.length;
   const selectedTrackIds = items.filter((item) => item.source === "itunes").map((item) => Number(item.externalId));
@@ -86,6 +88,7 @@ function Editor({ page, editKey }: { page: Page; editKey: string }) {
     if (saving || failed || !dirty) return;
     const patch: UpdatePageInput = {};
     if (title !== saved.title && !blankTitle) patch.title = title;
+    if (draft.visibility !== saved.visibility) patch.visibility = draft.visibility;
     if (items !== saved.items) patch.items = items.map((item) => ({
       kind: item.kind, title: item.title, subtitle: item.subtitle, comment: item.comment,
       imageUrl: item.imageUrl, previewUrl: item.previewUrl, source: item.source ?? null,
@@ -102,7 +105,11 @@ function Editor({ page, editKey }: { page: Page; editKey: string }) {
           body: JSON.stringify(patch),
         });
         if (!response.ok) throw new Error("Could not save the page");
-        setSaved({ title: patch.title ?? saved.title, items: patch.items ? items : saved.items });
+        setSaved({
+          title: patch.title ?? saved.title,
+          items: patch.items ? items : saved.items,
+          visibility: patch.visibility ?? saved.visibility,
+        });
       } catch {
         setFailed(true);
       } finally {
@@ -110,7 +117,7 @@ function Editor({ page, editKey }: { page: Page; editKey: string }) {
       }
     }, saveDelay);
     return () => window.clearTimeout(timer);
-  }, [blankTitle, dirty, editKey, failed, items, page.id, saved, saving, title]);
+  }, [blankTitle, dirty, draft.visibility, editKey, failed, items, page.id, saved, saving, title]);
 
   useEffect(() => {
     if (!dirty && !saving) return;
@@ -171,7 +178,23 @@ function Editor({ page, editKey }: { page: Page; editKey: string }) {
         {failed && <button type="button" className="min-h-11 underline" onClick={() => setFailed(false)}>保存を再試行する</button>}
       </header>
 
-      <section aria-labelledby="trial-tracks-heading" className="space-y-2">
+      <section className="space-y-2 rounded-xl border border-line bg-card p-4">
+        <label className="flex flex-col gap-2">
+          <span className="font-bold">公開範囲</span>
+          <select value={draft.visibility} onChange={(event) => {
+            const visibility = event.target.value as Page["visibility"];
+            setDraft((current) => ({ ...current, visibility }));
+          }} className="min-h-11 rounded-lg border border-line bg-paper px-3">
+            <option value="private">自分だけ</option>
+            <option value="unlisted">リンクを知っている人だけ</option>
+            <option value="public">全体に公開</option>
+          </select>
+        </label>
+        <p className="text-sm text-muted">写真を含むページ内の内容は、この設定と同じ範囲で見られます。</p>
+        {draft.visibility !== "private" && <Link href={`/p/${page.id}`} className="inline-block min-h-11 pt-2 underline">公開ページを見る</Link>}
+      </section>
+
+      {!isPerson && <section aria-labelledby="trial-tracks-heading" className="space-y-2">
         <h2 id="trial-tracks-heading" className="font-serif text-lg">お試し曲</h2>
         <ul className="flex flex-wrap gap-2">
           {trialTracks.map((track) => {
@@ -187,11 +210,16 @@ function Editor({ page, editKey }: { page: Page; editKey: string }) {
             );
           })}
         </ul>
-      </section>
+      </section>}
 
-      <TrackList items={items} onChange={(next) => setDraft((current) => ({ ...current, items: next }))} />
+      <TrackList items={items} isPerson={isPerson} editKey={editKey}
+        onChange={(next) => setDraft((current) => ({ ...current, items: next }))} />
 
-      <MusicSearch selectedTrackIds={selectedTrackIds} remainingSlots={remaining} onSelect={addMusicTrack} />
+      {isPerson ? <PersonForm pageId={page.id} editKey={editKey} remainingSlots={remaining}
+        onAdd={(item) => setDraft((current) => current.items.length >= LIMITS.items
+          ? current
+          : { ...current, items: [...current.items, item] })} />
+        : <MusicSearch selectedTrackIds={selectedTrackIds} remainingSlots={remaining} onSelect={addMusicTrack} />}
 
       <section className="space-y-3 border-t border-line pt-5">
         <button type="button" onClick={copyLink} className="min-h-11 w-full rounded-full border border-line bg-card px-4 font-bold">
