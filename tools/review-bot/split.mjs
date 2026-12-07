@@ -4,7 +4,7 @@
 
 import { ask, cut } from './llm.mjs';
 import { github, parseGithubUrl } from './github.mjs';
-import { NEMU_PERSONA } from './voice.mjs';
+import { NEMU_PERSONA, NEMU } from './voice.mjs';
 
 const SYSTEM = [
   'あなたはハッカソンの学生チームで、大きい Issue を作業に分ける係。',
@@ -98,12 +98,11 @@ export async function splitIssue(cfg, kit, a) {
     comment_url = c.html_url;
   }
 
-  // Issue のスレッドがあれば、ネムが一言書く（メンションなし）
+  // 領域のスレッドに1行書く（メンションなし）
   let thread_url = null;
-  const thread = await kit.findIssueThread(cfg, ref.number).catch(() => null);
+  const thread = await kit.areaThreadOf(cfg, ref).catch(() => null);
   if (thread) {
-    await kit.unarchive(cfg, thread);
-    await kit.say(cfg, thread, [plan.summary, `サブタスク ${plan.subtasks.length} 個の案は Issue のコメントにあるよ：${comment_url || a.url}`].join('\n'));
+    await kit.post(cfg, thread, NEMU.splitDone(ref.number, a.url, plan.subtasks.length, comment_url ? `<${comment_url}>` : 'Issue のコメント'));
     thread_url = kit.threadUrl((await kit.channel(cfg)).guild_id, thread.id);
   }
   return { comment, comment_url, subtasks: plan.subtasks.length, questions: plan.questions, thread_url };

@@ -50,12 +50,12 @@ after(() => {
 
 test('PR のレビューを頼むと、差分を上位モデルで要約して依頼文に添える', async () => {
   llm.reply = () => ({ changed: 'ガチャのボタンを足した', look_at: 'app.js のボタンの位置', try_it: 'https://preview.example/31 を開く' });
-  const r = await call('request_review', { to: ['iuti'], title: 'ガチャ', url: `${REPO}/pull/31`, message: '見てね' });
-  assert.equal(r.created, true);
+  const r = await call('request_review', { to: ['iuti'], title: 'ガチャ', url: `${REPO}/pull/31`, message: '見てね', summarize: true });
+  assert.equal(r.created, false); // 領域のスレッド（ラベルが読めないので「その他」）に書く
   assert.match(r.summary, /^・変わったこと：ガチャのボタンを足した\n・見てほしいところ：app\.js のボタンの位置\n・試し方：/);
   const content = sent.at(-1).content;
-  assert.match(content, /\*\*ネムの3行まとめ（差分から）\*\*\n・変わったこと：ガチャのボタンを足した/);
-  assert.ok(content.indexOf('ネムの3行まとめ') < content.indexOf('見てね'));
+  assert.match(content, /^<@111> レビューおねがい⚡ \[PR #31\]\(<.*\/pull\/31>\) ガチャ\n・変わったこと：ガチャのボタンを足した/);
+  assert.ok(content.indexOf('変わったこと') < content.indexOf('見てね'));
 
   // GitHub から PR の中身と差分を読んだ
   assert.ok(ghRequests.some((x) => x.key === `GET ${API_REPO}/pulls/31` && x.headers.accept === 'application/vnd.github.diff'));
@@ -74,28 +74,28 @@ test('PR のレビューを頼むと、差分を上位モデルで要約して�
 test('LLM が失敗しても、要約なしでレビュー依頼は届く', async () => {
   llm.reply = () => ({ status: 400, json: { type: 'error', error: { type: 'invalid_request_error', message: 'だめ' } } });
   const before = sent.length;
-  const r = await call('request_review', { to: ['iuti'], title: 'ガチャ', url: `${REPO}/pull/32`, message: '見てね' });
+  const r = await call('request_review', { to: ['iuti'], title: 'ガチャ', url: `${REPO}/pull/32`, message: '見てね', summarize: true });
   assert.equal(r.summary, null);
   assert.match(r.summary_error, /400/);
   assert.equal(sent.length, before + 1);
-  assert.ok(!sent.at(-1).content.includes('ネムの3行まとめ'));
+  assert.ok(!sent.at(-1).content.includes('変わったこと'));
 });
 
 test('LLM が断ったとき（refusal）も、要約なしで届く', async () => {
   const orig = llm.reply;
   llm.reply = () => ({ status: 200, json: { content: [], stop_reason: 'refusal', stop_details: { category: 'cyber' }, usage: {} } });
-  const r = await call('request_review', { to: ['iuti'], title: 'ガチャ', url: `${REPO}/pull/33`, message: '見てね' });
+  const r = await call('request_review', { to: ['iuti'], title: 'ガチャ', url: `${REPO}/pull/33`, message: '見てね', summarize: true });
   assert.match(r.summary_error, /答えなかった（cyber）/);
   llm.reply = orig;
 });
 
-test('API キーが無いとき・summarize: false のとき・PR でないときは LLM を呼ばない', async () => {
+test('API キーが無いとき・summarize を付けないとき・PR でないときは LLM を呼ばない', async () => {
   const before = llmRequests.length;
   const noKey = { ...env, ANTHROPIC_API_KEY: '' };
-  const a = await call('request_review', { to: ['iuti'], title: 'ガチャ', url: `${REPO}/pull/34`, message: 'a' }, noKey);
+  const a = await call('request_review', { to: ['iuti'], title: 'ガチャ', url: `${REPO}/pull/34`, message: 'a', summarize: true }, noKey);
   assert.equal(a.summary, null);
   assert.equal(a.summary_error, undefined);
-  await call('request_review', { to: ['iuti'], title: 'ガチャ', url: `${REPO}/pull/34`, message: 'b', summarize: false });
+  await call('request_review', { to: ['iuti'], title: 'ガチャ', url: `${REPO}/pull/34`, message: 'b' });
   await call('request_review', { to: ['iuti'], title: '相談', url: `${REPO}/issues/5`, message: 'c', kind: 'consult' });
   assert.equal(llmRequests.length, before);
 });
@@ -162,8 +162,9 @@ const plan = {
   questions: ['演出の長さは何秒？'],
 };
 
-test('分解：AI の案を GitHub のコメント用の文にし、Issue のスレッドにネムが一言書く', async () => {
-  const s = await call('sync_issue', { url: `${REPO}/issues/40`, title: 'ガチャ画面', state: 'open' });
+test('分解：AI の案を GitHub のコメント用の文にし、領域のスレッドに1行書く', async () => {
+  ghRoutes.set(`GET ${API_REPO}/issues/40`, () => ({ title: 'ガチャ画面', labels: [{ name: '領域:UI' }] }));
+  const s = await call('sync_issue', { url: `${REPO}/issues/40`, title: 'ガチャ画面', state: 'open', action: 'opened', area: 'UI' });
   llm.reply = () => plan;
   const team = { open_issues_and_prs: [{ number: 12, title: 'ログイン', assignees: ['noriakiumei'] }], recent_merged_prs: [{ number: 9, title: 'ガチャの素材', by: 'iuti' }] };
   const r = await call('split_issue', { url: `${REPO}/issues/40`, title: 'ガチャ画面', body: 'ガチャを引けるようにする', team });
@@ -184,7 +185,7 @@ test('分解：AI の案を GitHub のコメント用の文にし、Issue のス
 
   assert.equal(r.thread_url.endsWith(`/${s.thread_id}`), true);
   const said = messages.get(s.thread_id).at(-1);
-  assert.match(said.content, /^ガチャ画面、4つに割ってみたよ⚡\nサブタスク 2 個の案は Issue のコメントにあるよ：/);
+  assert.match(said.content, /^🧩 \[#40\]\(<.*\/issues\/40>\) サブタスク案 2 個 → Issue のコメント$/);
   assert.deepEqual(said.allowed_mentions, { parse: [] });
 });
 
@@ -197,6 +198,6 @@ test('分解：title が無ければ GitHub から読み、GITHUB_TOKEN があ�
   assert.equal(r.comment_url, `${REPO}/issues/41#issuecomment-1`);
   const posted = ghRequests.findLast((x) => x.key === `POST ${API_REPO}/issues/41/comments`);
   assert.equal(posted.body.body, r.comment);
-  assert.equal(r.thread_url, null); // スレッドが無ければ書かない
+  assert.match(messages.get(channels.get(r.thread_url.split('/').at(-1)).id).at(-1).content, /サブタスク案 2 個 → <.*issuecomment-1>$/); // ラベルが無ければ「その他」に書く
   assert.match((await call('split_issue', { url: `${REPO}/pull/41` })).error, /Issue の URL ではない/);
 });

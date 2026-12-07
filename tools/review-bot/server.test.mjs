@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 
 import { GUILD, FORUM_ID, BOT, channels, sent, messages, requests, addMessage, discord } from './fake-discord.mjs';
-import { githubApi, ghRoutes, listen } from './fake-apis.mjs';
+import { githubApi, ghRoutes, ghRequests, listen } from './fake-apis.mjs';
 
 // ---------- MCP サーバーを動かす ----------
 
@@ -78,24 +78,33 @@ test('initialize と道具の一覧', async () => {
 
 let threadId;
 
-test('レビューを頼むと、メンション付きでスレッドができる', async () => {
+const REPO = 'https://github.com/noriakiumei/oyasumidopatec._2026p2hacks';
+const API = '/repos/noriakiumei/oyasumidopatec._2026p2hacks';
+async function discord_createLegacy(name) {
+  const id = String(70000 + channels.size);
+  channels.set(id, { id, type: 11, guild_id: GUILD, parent_id: FORUM_ID, name, applied_tags: [], thread_metadata: { archived: false } });
+  return id;
+}
+const named = (name) => [...channels.values()].filter((c) => c.thread_metadata && c.name === name);
+
+test('PR のレビューを頼むと、その領域のスレッドにメンション付きで短く書く（ラベルが読めなければ「その他」）', async () => {
   const r = await call('request_review', { to: ['iuti'], title: 'PR #99 ログイン画面', url: PR, message: '試し方：…\n見てほしいこと：…', from: 'chico' });
-  assert.equal(r.created, true);
+  assert.equal(r.created, false);
   assert.deepEqual(r.mentioned, ['iuti']);
   assert.equal(r.thread_url, `https://discord.com/channels/${GUILD}/${r.thread_id}`);
   threadId = r.thread_id;
-  const first = sent.at(-1);
-  assert.match(first.content, /^<@111> レビューおねがい〜！⚡（chico より）\n/);
-  assert.ok(first.content.includes(PR));
-  assert.deepEqual(first.allowed_mentions, { users: ['111'] });
-  assert.equal(channels.get(threadId).name, 'PR #99 ログイン画面');
+  assert.equal(channels.get(threadId).name, 'その他');
+  assert.match(messages.get(threadId)[0].content, /領域「その他」/); // 最初のメッセージ
+  const last = sent.at(-1);
+  assert.equal(last.content, `<@111> レビューおねがい⚡ [PR #99](<${PR}>) ログイン画面（chico）\n試し方：…\n見てほしいこと：…`);
+  assert.deepEqual(last.allowed_mentions, { users: ['111'] });
 });
 
-test('同じ URL でもう一度頼むと、同じスレッドに書く（大文字のログイン名でも呼べる）', async () => {
-  const r = await call('request_review', { to: ['@NoriakiUmei'], title: 'PR #99 ログイン画面', url: PR, message: '直したので見てほしい' });
-  assert.equal(r.created, false);
+test('同じ領域なら同じスレッドに書く（大文字のログイン名でも呼べる）', async () => {
+  const r = await call('request_review', { to: ['@NoriakiUmei'], title: 'ログイン画面', url: PR, message: '直したので見てほしい' });
   assert.equal(r.thread_id, threadId);
   assert.match(sent.at(-1).content, /^<@222> /);
+  assert.equal(named('その他').length, 1);
 });
 
 test('人の返信だけを読めて、after で続きだけ読める', async () => {
@@ -108,7 +117,6 @@ test('人の返信だけを読めて、after で続きだけ読める', async ()
   const again = await call('read_replies', { thread: threadId, after: r.last_id });
   assert.equal(again.replies.length, 0);
   assert.equal(again.last_id, r.last_id);
-  // 読んだ返信には 👀 が付き、inbox では既読になっている
   const seen = messages.get(threadId).find((m) => m.content === 'ボタンが小さいかも');
   assert.deepEqual(seen.reactions.map((x) => x.emoji.name), ['👀']);
   assert.deepEqual((await call('inbox', { thread: PR })).threads, []);
@@ -126,8 +134,7 @@ test('inbox は未読の人の返信だけを返し、読んだら既読にな�
   assert.deepEqual(r.threads[0].unread.map((m) => m.content), ['色も変えたい', '文字も大きく']);
   assert.equal(r.threads[0].unread[0].github, 'noriakiumei');
   assert.equal(r.threads[0].marked_read, true);
-  assert.match(r.threads[0].url, /\/pull\/99$/);
-  // 印はいちばん新しい返信にだけ付く
+  assert.equal(r.threads[0].name, 'その他');
   assert.equal(messages.get(threadId).filter((m) => m.reactions?.length).length, 2);
   assert.deepEqual((await call('inbox', { thread: PR })).threads, []);
   addMessage(threadId, ume, { content: 'あと1つ' });
@@ -141,23 +148,43 @@ test('スレッドに書ける（スレッドの URL でも指定できる）', 
   assert.equal(sent.at(-1).content, '<@111> 大きくしたよ');
 });
 
-test('一覧に出て、閉じると消え、また頼むと同じスレッドが開く', async () => {
-  requests.length = 0;
-  let l = await call('list_reviews', {});
-  assert.equal(l.reviews.length, 1);
-  assert.match(l.reviews[0].url, /^https:\/\/github\.com\/noriakiumei\/OyasumiDopaTec\._2026P2HACKS\/pull\/99$/);
-  // スレッドの数によらず、Discord への問い合わせは一覧の2回だけ（最初のメッセージは読まない）
-  assert.ok(!requests.some((x) => /\/messages\//.test(x)), requests.join('\n'));
-  const c = await call('close_review', { thread: PR, message: 'マージされたので閉じるね' });
-  assert.equal(c.closed, true);
-  assert.equal(channels.get(threadId).thread_metadata.archived, true);
-  l = await call('list_reviews', {});
-  assert.equal(l.reviews.length, 0);
+test('PR の URL で close_review しても、領域のスレッドは閉じずに一言だけ書く。スレッド ID なら閉じる', async () => {
+  const c = await call('close_review', { thread: PR, message: 'マージされたよ' });
+  assert.equal(c.closed, false);
+  assert.equal(channels.get(threadId).thread_metadata.archived, false);
+  assert.equal(sent.at(-1).content, 'マージされたよ');
+  assert.equal((await call('list_reviews', {})).reviews.length, 1);
+  assert.equal((await call('close_review', { thread: threadId })).closed, true);
+  assert.equal((await call('list_reviews', {})).reviews.length, 0);
+  // 閉じたスレッドにも、また頼めば開いて書く
   const r = await call('request_review', { to: ['all'], title: 'PR #99', url: PR, message: 'もう一度' });
   assert.equal(r.thread_id, threadId);
-  assert.equal(r.created, false);
   assert.deepEqual(r.mentioned.sort(), ['iuti', 'noriakiumei']);
   assert.equal(channels.get(threadId).thread_metadata.archived, false);
+});
+
+test('GitHub 以外の URL は、その URL のスレッドを立て、次からはそこに書く', async () => {
+  const DOC = 'https://docs.example.com/d/1';
+  const a = await call('request_review', { to: ['iuti'], title: '企画書', url: DOC, message: '読んでね' });
+  assert.equal(a.created, true);
+  assert.equal(channels.get(a.thread_id).name, '企画書');
+  const b = await call('request_review', { to: ['iuti'], title: '企画書', url: DOC, message: '直したよ' });
+  assert.equal(b.created, false);
+  assert.equal(b.thread_id, a.thread_id);
+  // 前だけ同じ URL は別もの
+  const c = await call('request_review', { to: ['iuti'], title: '別の資料', url: `${DOC}0`, message: 'm' });
+  assert.equal(c.created, true);
+});
+
+test('inbox に Issue・PR の URL を渡すと、前の Issue ごとのスレッドが残っていればそこも読む', async () => {
+  const t = await discord_createLegacy('#113 用語を決める（PR #120）');
+  addMessage(t, { id: '222', username: 'ume' }, { content: '「手」はやめよう' });
+  const r = await call('inbox', { thread: `${REPO}/pull/120`, mark_read: false });
+  assert.deepEqual(r.threads.map((x) => x.name), ['#113 用語を決める（PR #120）']);
+  assert.match(r.threads[0].url, /\/issues\/113$/);
+  const i = await call('inbox', { thread: `${REPO}/issues/113` });
+  assert.equal(i.threads[0].unread[0].content, '「手」はやめよう');
+  assert.deepEqual((await call('inbox', { thread: `${REPO}/issues/11` })).threads, []); // 「#113」は「#11」ではない
 });
 
 test('知らない人だけを呼ぶとエラーになり、何も送らない', async () => {
@@ -167,154 +194,77 @@ test('知らない人だけを呼ぶとエラーになり、何も送らない',
   assert.equal(sent.length, before);
 });
 
-const REPO = 'https://github.com/noriakiumei/oyasumidopatec._2026p2hacks';
-let issueThread;
-
-test('Issue ができるとメンションなしでスレッドが立ち、タイトルが変わると名前も変わる', async () => {
-  const r = await call('sync_issue', { url: `${REPO}/issues/20`, title: 'ガチャ画面', state: 'open', author: 'iuti', body: '<!-- テンプレ -->\n### やること\nガチャを引ける @everyone', action: 'opened' });
-  assert.equal(r.action, 'created');
-  issueThread = r.thread_id;
-  assert.equal(channels.get(issueThread).name, '#20 ガチャ画面');
-  const first = sent.at(-1);
-  assert.deepEqual(first.allowed_mentions, { parse: [] });
-  assert.ok(first.content.includes(`${REPO}/issues/20`));
-  assert.ok(!first.content.includes('テンプレ'));
-  const again = await call('sync_issue', { url: `${REPO}/issues/20`, title: 'ガチャ画面', state: 'open', action: 'edited' });
-  assert.equal(again.action, 'none');
-  const renamed = await call('sync_issue', { url: `${REPO}/issues/20`, title: 'ガチャを引く画面', state: 'open', action: 'edited' });
-  assert.equal(renamed.action, 'renamed');
-  assert.equal(channels.get(issueThread).name, '#20 ガチャを引く画面');
-});
-
-test('PR をつなぐと名前に PR 番号が付き、PR の URL でもそのスレッドに届く', async () => {
-  const PR21 = `${REPO}/pull/21`;
-  const l = await call('link_pr', { url: PR21, title: 'ガチャ画面を作る', author: 'iuti', issues: ['20', '999'] });
-  assert.deepEqual(l.linked.map((x) => x.thread_id), [issueThread]);
-  assert.equal(channels.get(issueThread).name, '#20 ガチャを引く画面（PR #21）');
-  assert.match(sent.at(-1).content, /PR #21 きたー！⚡/);
+test('Issue の動きは、その領域のスレッドに1行ずつ、メンションなしで書く', async () => {
+  const issue = (n, more) => call('sync_issue', { url: `${REPO}/issues/${n}`, title: 'ガチャ画面', state: 'open', area: '声', ...more });
+  const r = await issue(20, { action: 'opened', author: 'iuti' });
+  const voice = r.thread_id;
+  assert.equal(channels.get(voice).name, '声');
+  assert.equal(r.area, '声');
+  assert.equal(sent.at(-1).content, `🆕 [#20](<${REPO}/issues/20>) ガチャ画面（iuti）`);
+  assert.deepEqual(sent.at(-1).allowed_mentions, { parse: [] });
+  // 書かない動き
   const before = sent.length;
-  await call('link_pr', { url: PR21, issues: ['20'] }); // 2回つないでも書かない
+  for (const action of ['edited', 'labeled', 'unassigned']) assert.equal((await issue(20, { action })).action, 'none');
   assert.equal(sent.length, before);
-  const r = await call('request_review', { to: ['iuti'], title: 'ガチャ画面を作る', url: PR21, message: '見てね' });
-  assert.equal(r.created, false);
-  assert.equal(r.thread_id, issueThread);
-  assert.match(sent.at(-1).content, /^<@111> レビューおねがい〜！⚡/);
-  assert.match(r.mention_error, /404/); // 偽の GitHub に PR #21 が無くても、to の人には届く
-  // タイトルが変わっても PR 番号は残る
-  await call('sync_issue', { url: `${REPO}/issues/20`, title: 'ガチャ', state: 'open', action: 'edited' });
-  assert.equal(channels.get(issueThread).name, '#20 ガチャ（PR #21）');
-  const replies = await call('read_replies', { thread: PR21 });
-  assert.equal(replies.thread_id, issueThread);
+  await issue(20, { action: 'assigned', assignee: 'noriakiumei' });
+  assert.equal(sent.at(-1).content, `🔨 [#20](<${REPO}/issues/20>) ガチャ画面 → noriakiumei`);
+  await issue(20, { action: 'closed', state: 'closed', reason: 'completed' });
+  assert.equal(sent.at(-1).content, `✅ [#20](<${REPO}/issues/20>) ガチャ画面`);
+  await issue(20, { action: 'reopened' });
+  assert.match(sent.at(-1).content, /^🔁 /);
+  await issue(20, { action: 'closed', state: 'closed', reason: 'not_planned' });
+  assert.match(sent.at(-1).content, /（やらない）$/);
+  // 領域が変わったら、新しい領域のスレッドに書く。ラベルが無ければ「その他」
+  const moved = await issue(21, { action: 'moved', area: '領域:UI' });
+  assert.equal(channels.get(moved.thread_id).name, 'UI');
+  assert.match(sent.at(-1).content, /（ここに移動）$/);
+  assert.equal((await issue(22, { action: 'opened', area: undefined })).thread_id, threadId);
+  assert.equal(named('声').length, 1);
+  assert.match((await call('sync_issue', { url: PR, title: 't', state: 'open', action: 'opened' })).error, /Issue の URL ではない/);
 });
 
-test('PR を issue 付きで頼むと、その場で Issue のスレッドにつなぐ。Issue の無い PR は「PR #番号」のスレッドになる', async () => {
-  const r = await call('request_review', { to: ['iuti'], title: '二つ目', url: `${REPO}/pull/22`, issue: `${REPO}/issues/20`, message: 'm' });
-  assert.equal(r.thread_id, issueThread);
-  assert.equal(channels.get(issueThread).name, '#20 ガチャ（PR #21, #22）');
-  const n = await call('request_review', { to: ['iuti'], title: 'docs だけ', url: `${REPO}/pull/23`, message: 'm' });
-  assert.equal(n.created, true);
-  assert.equal(channels.get(n.thread_id).name, 'PR #23 docs だけ');
+test('PR ができたら領域のスレッドに1行。領域はラベル、無ければ Closes の Issue のラベルから読む', async () => {
+  ghRoutes.set(`GET ${API}/issues/30`, () => ({ labels: [{ name: '領域:声' }], user: { login: 'iuti' } }));
+  ghRoutes.set(`GET ${API}/issues/31`, () => ({ labels: [], body: 'Closes #30', pull_request: {} }));
+  const r = await call('link_pr', { url: `${REPO}/pull/31`, title: '声をつなぐ', author: 'iuti', issues: ['30'] });
+  assert.equal(channels.get(r.thread_id).name, '声');
+  assert.equal(sent.at(-1).content, `🔀 [PR #31](<${REPO}/pull/31>) 声をつなぐ（iuti） → #30`);
+  // area を渡せば GitHub を読まない
+  const n = ghRequests.length;
+  await call('link_pr', { url: `${REPO}/pull/32`, title: 'UI', area: 'UI', issues: [] });
+  assert.equal(ghRequests.length, n);
+  // Issue につながった PR のマージは書かない（Issue が閉じたときに書く）。つながっていない PR だけ書く
+  const before = sent.length;
+  assert.equal((await call('link_pr', { url: `${REPO}/pull/31`, area: '声', issues: ['30'], action: 'closed', merged: true })).action, 'none');
+  assert.equal((await call('link_pr', { url: `${REPO}/pull/32`, area: 'UI', action: 'closed', merged: false })).action, 'none');
+  assert.equal(sent.length, before);
+  await call('link_pr', { url: `${REPO}/pull/32`, title: 'UI', area: 'UI', action: 'closed', merged: true });
+  assert.equal(sent.at(-1).content, `✅ [PR #32](<${REPO}/pull/32>) UI`);
 });
 
 test('PR のレビュー依頼は、Issue を立てた人と PR を出した人もメンションする（同じ人は1回）', async () => {
-  const API = '/repos/noriakiumei/oyasumidopatec._2026p2hacks';
   const pr = (n, login, body) => ghRoutes.set(`GET ${API}/pulls/${n}`, () => ({ title: 't', body, user: { login } }));
   const issue = (n, login) => ghRoutes.set(`GET ${API}/issues/${n}`, () => ({ title: 't', user: { login } }));
-  issue(20, 'NoriakiUmei');
-  // Issue のスレッドにつながった PR：Issue はスレッド名の #20 から探す。PR を出した人は to と同じなので1回だけ
-  pr(21, 'iuti', '本文に Closes は無い');
-  let r = await call('request_review', { to: ['iuti'], title: 'ガチャ', url: `${REPO}/pull/21`, message: '見てね' });
-  assert.equal(r.thread_id, issueThread);
+  issue(40, 'NoriakiUmei');
+  // issue 引数から Issue を探す。PR を出した人は to と同じなので1回だけ
+  pr(41, 'iuti', '本文に Closes は無い');
+  let r = await call('request_review', { to: ['iuti'], title: 'ガチャ', url: `${REPO}/pull/41`, issue: '40', message: '見てね' });
   assert.deepEqual(r.mentioned, ['iuti', 'noriakiumei']);
   assert.equal(r.mention_error, undefined);
-  assert.match(sent.at(-1).content, /^<@111> <@222> レビューおねがい〜！⚡/);
+  assert.match(sent.at(-1).content, /^<@111> <@222> レビューおねがい⚡/);
   assert.deepEqual(sent.at(-1).allowed_mentions, { users: ['111', '222'] });
-  // Issue のスレッドが無い PR：本文の Closes #番号 から Issue を探す。知らない人（ボットなど）は not_found に出る
-  pr(24, 'dependabot', 'Closes #20');
-  r = await call('request_review', { to: ['iuti'], title: 'ライブラリ更新', url: `${REPO}/pull/24`, message: 'm' });
-  assert.equal(r.created, true);
+  // 本文の Closes #番号 からも探す。知らない人（ボットなど）は not_found に出る
+  pr(44, 'dependabot', 'Closes #40');
+  r = await call('request_review', { to: ['iuti'], title: 'ライブラリ更新', url: `${REPO}/pull/44`, message: 'm' });
   assert.deepEqual(r.mentioned, ['iuti', 'noriakiumei']);
   assert.deepEqual(r.not_found, ['dependabot']);
-  // to に入っていても、Issue を立てた人と PR を出した人が同じでも、メンションは1回
-  pr(25, 'NoriakiUmei', 'fixes #20');
-  r = await call('request_review', { to: ['noriakiumei'], title: '三つ目', url: `${REPO}/pull/25`, message: 'm' });
+  pr(45, 'NoriakiUmei', 'fixes #40');
+  r = await call('request_review', { to: ['noriakiumei'], title: '三つ目', url: `${REPO}/pull/45`, message: 'm' });
   assert.deepEqual(r.mentioned, ['noriakiumei']);
   assert.equal((sent.at(-1).content.match(/<@222>/g) || []).length, 1);
-});
-
-test('Issue を閉じるとスレッドも閉じ、開き直すと開く', async () => {
-  const c = await call('sync_issue', { url: `${REPO}/issues/20`, title: 'ガチャ', state: 'closed', action: 'closed' });
-  assert.equal(c.action, 'closed');
-  assert.equal(channels.get(issueThread).thread_metadata.archived, true);
-  const before = sent.length;
-  const c2 = await call('sync_issue', { url: `${REPO}/issues/20`, title: 'ガチャ', state: 'closed', action: 'edited' });
-  assert.equal(c2.action, 'none');
-  assert.equal(sent.length, before);
-  const o = await call('sync_issue', { url: `${REPO}/issues/20`, title: 'ガチャ', state: 'open', action: 'reopened' });
-  assert.equal(o.action, 'reopened');
-  assert.equal(channels.get(issueThread).thread_metadata.archived, false);
-  assert.match(sent.at(-1).content, /開き直された！ネムも起きた/);
-  const none = await call('sync_issue', { url: `${REPO}/issues/77`, title: '閉じたまま', state: 'closed' });
-  assert.equal(none.action, 'none');
-});
-
-test('状態のタグ：status を渡すと Issue マップと同じ状態のタグを付け替え、人が付けたタグは残す', async () => {
-  const forum = channels.get(FORUM_ID);
-  forum.available_tags = [{ id: '50', name: 'バグ', moderated: false, emoji_id: null, emoji_name: null }];
-  const tagName = (id) => channels.get(FORUM_ID).available_tags.find((t) => t.id === id)?.name;
-  const tags = (thread) => channels.get(thread).applied_tags.map(tagName);
-  const sync = (n, more) => call('sync_issue', { url: `${REPO}/issues/${n}`, title: 'タグ', state: 'open', action: 'edited', ...more });
-  // status を渡さない（古い呼び方）ときはタグを触らない
-  const old = await sync(30, { action: 'opened' });
-  assert.deepEqual(channels.get(old.thread_id).applied_tags, []);
-  // 立てるときに付ける。フォーラムに無いタグは足す（もとのタグは残す）
-  const r = await sync(31, { action: 'opened', status: 'wait' });
-  const t = r.thread_id;
-  assert.deepEqual(tags(t), ['待ち']);
-  assert.deepEqual(channels.get(FORUM_ID).available_tags.map((x) => x.name), ['バグ', '着手できる', '進行中', '待ち', '要相談', '完了']);
-  channels.get(t).applied_tags.push('50'); // 人が付けたタグ
-  assert.equal((await sync(31, { status: 'ready' })).action, 'tagged:着手できる');
-  assert.deepEqual(tags(t), ['着手できる', 'バグ']);
-  assert.equal((await sync(31, { status: 'ready' })).action, 'none');
-  await sync(31, { status: 'wip' });
-  assert.deepEqual(tags(t), ['進行中', 'バグ']);
-  // 7日書き込みがなく Discord が閉じたスレッドでも、開いて付け替える
-  channels.get(t).thread_metadata.archived = true;
-  await sync(31, { status: 'decision' });
-  assert.deepEqual(tags(t), ['要相談', 'バグ']);
-  // 閉じた Issue のタグは触らない。知らない status はエラー
-  await call('sync_issue', { url: `${REPO}/issues/31`, title: 'タグ', state: 'closed', action: 'closed', status: 'ready' });
-  assert.deepEqual(tags(t), ['要相談', 'バグ']);
-  assert.match((await sync(31, { status: 'review' })).error, /status は/);
-});
-
-test('状態のタグ：Issue が完了で閉じたら「完了」を付けて閉じ、開き直したら付け替える', async () => {
-  const tagName = (id) => channels.get(FORUM_ID).available_tags.find((t) => t.id === id)?.name;
-  const tags = (thread) => channels.get(thread).applied_tags.map(tagName);
-  const sync = (n, more) => call('sync_issue', { url: `${REPO}/issues/${n}`, title: '完了', state: 'open', action: 'edited', ...more });
-  const t = (await sync(40, { action: 'opened', status: 'wip' })).thread_id;
-  channels.get(t).applied_tags.push('50'); // 人が付けたタグ
-  const before = sent.length;
-  const c = await sync(40, { state: 'closed', action: 'closed', status: 'done' });
-  assert.equal(c.action, 'tagged:完了,closed');
-  assert.deepEqual(tags(t), ['完了', 'バグ']);
-  assert.equal(channels.get(t).thread_metadata.archived, true);
-  assert.equal(sent.length, before + 1); // おやすみの一言だけ
-  // もう付いていれば何もしない（開かない）
-  assert.equal((await sync(40, { state: 'closed', status: 'done' })).action, 'none');
-  // 前に閉じたスレッドにもあとから付けられる（手動実行で付け直すとき）。一言は書かずに閉じ直す
-  const old = (await sync(41, { action: 'opened', status: 'ready' })).thread_id;
-  await sync(41, { state: 'closed', action: 'closed' });
-  assert.deepEqual(tags(old), ['着手できる']);
-  const n = sent.length;
-  assert.equal((await sync(41, { state: 'closed', status: 'done' })).action, 'tagged:完了');
-  assert.deepEqual(tags(old), ['完了']);
-  assert.equal(channels.get(old).thread_metadata.archived, true);
-  assert.equal(sent.length, n);
-  // 開き直したら、そのときの状態に付け替える
-  await sync(40, { action: 'reopened', status: 'ready' });
-  assert.deepEqual(tags(t), ['着手できる', 'バグ']);
-  assert.equal(channels.get(t).thread_metadata.archived, false);
+  // GitHub が読めなくても、to の人には届く
+  r = await call('request_review', { to: ['iuti'], title: 'x', url: `${REPO}/pull/46`, message: 'm' });
+  assert.match(r.mention_error, /404/);
 });
 
 test('設定が無いときは、道具がエラーで設定の仕方を返す', async () => {

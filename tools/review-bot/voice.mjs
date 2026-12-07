@@ -14,17 +14,22 @@ export const NEMU_PERSONA = [
 export const NEMU = {
   alive: 'NEMU（ネム）は起きてるよ⚡ MCP は /mcp/<鍵> でどうぞ。\n',
 
-  // レビュー依頼
-  review: 'レビューおねがい〜！⚡',
-  consult: 'ちょっと相談させて〜！みんなの意見ほしい⚡',
-  summaryHead: '**ネムの3行まとめ（差分から）**',
-  replyHere: '返事はこのスレッドにどうぞ〜。ネム（と AI たち）が読みに来るよ💤',
+  // レビュー依頼（1〜2行で済ませる。中身は呼ぶ側の message に書く）
+  review: 'レビューおねがい⚡',
+  consult: '相談させて⚡',
 
-  // Issue のスレッド
-  issueThread: 'この Issue の相談・感想・PR・レビュー依頼は、ぜんぶこのスレッドに集めるね。ネムも読みに来るよ⚡',
-  prLinked: (n, author, title) => `PR #${n} きたー！⚡${author ? `（${author}）` : ''}${title ? `：${title}` : ''}`,
-  issueClosed: 'Issue が閉じたから、このスレッドもおやすみ〜💤',
-  issueReopened: 'Issue が開き直された！ネムも起きた⚡',
+  // 領域のスレッド：Issue・PR の動きは1行だけ書く。リンクは <> で囲んでプレビューを出さない
+  areaIntro: (area) => `領域「${area}」の Issue・PR の動きとレビュー依頼をここに流すよ⚡`,
+  issueOpened: (n, url, title, by) => `🆕 [#${n}](<${url}>) ${title}${by ? `（${by}）` : ''}`,
+  issueAssigned: (n, url, title, who) => `🔨 [#${n}](<${url}>) ${title} → ${who}`,
+  issueDone: (n, url, title) => `✅ [#${n}](<${url}>) ${title}`,
+  issueDropped: (n, url, title) => `🗑️ [#${n}](<${url}>) ${title}（やらない）`,
+  issueReopened: (n, url, title) => `🔁 [#${n}](<${url}>) ${title}`,
+  issueMoved: (n, url, title) => `📦 [#${n}](<${url}>) ${title}（ここに移動）`,
+  prOpened: (n, url, title, by, issues) =>
+    `🔀 [PR #${n}](<${url}>) ${title}${by ? `（${by}）` : ''}${issues.length ? ` → ${issues.map((i) => `#${i}`).join(' ')}` : ''}`,
+  prMerged: (n, url, title) => `✅ [PR #${n}](<${url}>) ${title}`,
+  splitDone: (n, url, count, where) => `🧩 [#${n}](<${url}>) サブタスク案 ${count} 個 → ${where}`,
 
   // ダイジェストの場所
   digestIntro: 'ふぁ……ここは朝と夕方のダイジェストと、お片付けの提案を置く場所だよ。ネムが寝てる間も Dot たちが見回ってくれるはず💤',
