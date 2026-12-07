@@ -102,6 +102,13 @@ async function threads(cfg) {
 // GitHub の URL から Issue・PR の番号を読む
 const githubRef = parseGithubUrl;
 
+// 12/7 までの Issue・PR ごとのスレッドの名前：「#12 タイトル」「#12 タイトル（PR #13, #14）」「PR #13 タイトル」
+function legacyNameMatches(name, ref) {
+  if (ref.kind === 'issue') return new RegExp(`^#${ref.number}(\\s|（|$)`).test(name);
+  const prs = (name.match(/（PR (#\d+(?:, #\d+)*)）$/)?.[1].match(/\d+/g) || []).map(Number);
+  return new RegExp(`^PR #${ref.number}(\\s|$)`).test(name) || prs.includes(ref.number);
+}
+
 const STARTER_SCAN_LIMIT = 30; // Workers の1回あたりの外部リクエスト数（無料枠は50）に収める
 
 // URL からスレッドを探す。GitHub の Issue・PR なら、その領域のスレッド（無ければ立てる）。
@@ -408,6 +415,10 @@ const tools = {
       let skipped = [];
       if (a.thread) {
         targets = [await resolveThread(cfg, a.thread)];
+        // 12/7 までの Issue・PR ごとのスレッド（「#12 タイトル」「PR #13 タイトル」）が残っていれば、そこも読む
+        const ref = githubRef(a.thread);
+        const old = ref && (await threads(cfg)).find((t) => legacyNameMatches(t.name, ref));
+        if (old && old.id !== targets[0].id) targets.push(old);
       } else {
         // 最初の投稿のあとに何も無いスレッド（message_count が 0）は読まない
         const open = (await threads(cfg))

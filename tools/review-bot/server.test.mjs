@@ -80,6 +80,11 @@ let threadId;
 
 const REPO = 'https://github.com/noriakiumei/oyasumidopatec._2026p2hacks';
 const API = '/repos/noriakiumei/oyasumidopatec._2026p2hacks';
+async function discord_createLegacy(name) {
+  const id = String(70000 + channels.size);
+  channels.set(id, { id, type: 11, guild_id: GUILD, parent_id: FORUM_ID, name, applied_tags: [], thread_metadata: { archived: false } });
+  return id;
+}
 const named = (name) => [...channels.values()].filter((c) => c.thread_metadata && c.name === name);
 
 test('PR のレビューを頼むと、その領域のスレッドにメンション付きで短く書く（ラベルが読めなければ「その他」）', async () => {
@@ -169,6 +174,17 @@ test('GitHub 以外の URL は、その URL のスレッドを立て、次から
   // 前だけ同じ URL は別もの
   const c = await call('request_review', { to: ['iuti'], title: '別の資料', url: `${DOC}0`, message: 'm' });
   assert.equal(c.created, true);
+});
+
+test('inbox に Issue・PR の URL を渡すと、前の Issue ごとのスレッドが残っていればそこも読む', async () => {
+  const t = await discord_createLegacy('#113 用語を決める（PR #120）');
+  addMessage(t, { id: '222', username: 'ume' }, { content: '「手」はやめよう' });
+  const r = await call('inbox', { thread: `${REPO}/pull/120`, mark_read: false });
+  assert.deepEqual(r.threads.map((x) => x.name), ['#113 用語を決める（PR #120）']);
+  assert.match(r.threads[0].url, /\/issues\/113$/);
+  const i = await call('inbox', { thread: `${REPO}/issues/113` });
+  assert.equal(i.threads[0].unread[0].content, '「手」はやめよう');
+  assert.deepEqual((await call('inbox', { thread: `${REPO}/issues/11` })).threads, []); // 「#113」は「#11」ではない
 });
 
 test('知らない人だけを呼ぶとエラーになり、何も送らない', async () => {
