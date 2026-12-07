@@ -271,7 +271,7 @@ test('状態のタグ：status を渡すと Issue マップと同じ状態のタ
   const r = await sync(31, { action: 'opened', status: 'wait' });
   const t = r.thread_id;
   assert.deepEqual(tags(t), ['待ち']);
-  assert.deepEqual(channels.get(FORUM_ID).available_tags.map((x) => x.name), ['バグ', '着手できる', '進行中', '待ち', '要相談']);
+  assert.deepEqual(channels.get(FORUM_ID).available_tags.map((x) => x.name), ['バグ', '着手できる', '進行中', '待ち', '要相談', '完了']);
   channels.get(t).applied_tags.push('50'); // 人が付けたタグ
   assert.equal((await sync(31, { status: 'ready' })).action, 'tagged:着手できる');
   assert.deepEqual(tags(t), ['着手できる', 'バグ']);
@@ -286,6 +286,35 @@ test('状態のタグ：status を渡すと Issue マップと同じ状態のタ
   await call('sync_issue', { url: `${REPO}/issues/31`, title: 'タグ', state: 'closed', action: 'closed', status: 'ready' });
   assert.deepEqual(tags(t), ['要相談', 'バグ']);
   assert.match((await sync(31, { status: 'review' })).error, /status は/);
+});
+
+test('状態のタグ：Issue が完了で閉じたら「完了」を付けて閉じ、開き直したら付け替える', async () => {
+  const tagName = (id) => channels.get(FORUM_ID).available_tags.find((t) => t.id === id)?.name;
+  const tags = (thread) => channels.get(thread).applied_tags.map(tagName);
+  const sync = (n, more) => call('sync_issue', { url: `${REPO}/issues/${n}`, title: '完了', state: 'open', action: 'edited', ...more });
+  const t = (await sync(40, { action: 'opened', status: 'wip' })).thread_id;
+  channels.get(t).applied_tags.push('50'); // 人が付けたタグ
+  const before = sent.length;
+  const c = await sync(40, { state: 'closed', action: 'closed', status: 'done' });
+  assert.equal(c.action, 'tagged:完了,closed');
+  assert.deepEqual(tags(t), ['完了', 'バグ']);
+  assert.equal(channels.get(t).thread_metadata.archived, true);
+  assert.equal(sent.length, before + 1); // おやすみの一言だけ
+  // もう付いていれば何もしない（開かない）
+  assert.equal((await sync(40, { state: 'closed', status: 'done' })).action, 'none');
+  // 前に閉じたスレッドにもあとから付けられる（手動実行で付け直すとき）。一言は書かずに閉じ直す
+  const old = (await sync(41, { action: 'opened', status: 'ready' })).thread_id;
+  await sync(41, { state: 'closed', action: 'closed' });
+  assert.deepEqual(tags(old), ['着手できる']);
+  const n = sent.length;
+  assert.equal((await sync(41, { state: 'closed', status: 'done' })).action, 'tagged:完了');
+  assert.deepEqual(tags(old), ['完了']);
+  assert.equal(channels.get(old).thread_metadata.archived, true);
+  assert.equal(sent.length, n);
+  // 開き直したら、そのときの状態に付け替える
+  await sync(40, { action: 'reopened', status: 'ready' });
+  assert.deepEqual(tags(t), ['着手できる', 'バグ']);
+  assert.equal(channels.get(t).thread_metadata.archived, false);
 });
 
 test('設定が無いときは、道具がエラーで設定の仕方を返す', async () => {
