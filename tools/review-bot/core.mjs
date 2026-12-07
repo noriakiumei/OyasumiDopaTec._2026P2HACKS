@@ -86,8 +86,17 @@ async function starter(cfg, thread) {
 async function threads(cfg) {
   const ch = await channel(cfg);
   const active = await discord(cfg, 'GET', `/guilds/${ch.guild_id}/threads/active`);
-  const archived = await discord(cfg, 'GET', `/channels/${cfg.channelId}/threads/archived/public?limit=50`).catch(() => ({ threads: [] }));
-  return [...active.threads.filter((t) => t.parent_id === cfg.channelId), ...archived.threads];
+  // 閉じたスレッドは新しい順に50件ずつ。閉じた Issue に「完了」を付け直すときに古いスレッドも探せるよう、4ページ（200件）まで読む
+  const archived = [];
+  let before = '';
+  for (let page = 0; page < 4; page++) {
+    const r = await discord(cfg, 'GET', `/channels/${cfg.channelId}/threads/archived/public?limit=50${before}`).catch(() => ({ threads: [] }));
+    archived.push(...r.threads);
+    const last = r.threads.at(-1)?.thread_metadata?.archive_timestamp;
+    if (!r.has_more || !last) break;
+    before = `&before=${encodeURIComponent(last)}`;
+  }
+  return [...active.threads.filter((t) => t.parent_id === cfg.channelId), ...archived];
 }
 
 // GitHub の URL から Issue・PR の番号を読む
@@ -145,11 +154,13 @@ const say = (cfg, thread, content, allowed_mentions = { parse: [] }) =>
 // Issue のスレッドに、Issue マップ（pre-06 の tools/issue-canvas）と同じ状態のタグを1つ付ける。状態は呼ぶ側（GitHub Actions）が決める。
 // Discord の絞り込みは「選んだタグのどれかが付いた投稿」を出すだけで除外ができないので、「待ち」を外して見たいときは
 // 「着手できる」「進行中」「要相談」を選ぶ。タグがフォーラムに無ければ足す（名前で探すので、人が名前を変えたらここも変える）
+// 「完了」は Issue が完了で閉じたときに付ける（やらないで閉じたときは付けない）
 export const STATUS = {
   ready: { name: '着手できる', emoji: '🟢' },
   wip: { name: '進行中', emoji: '🔨' },
   wait: { name: '待ち', emoji: '⏳' },
   decision: { name: '要相談', emoji: '💬' },
+  done: { name: '完了', emoji: '✅' },
 };
 
 const tagIds = (tags) => Object.fromEntries(Object.entries(STATUS).map(([k, s]) => [k, tags.find((t) => t.name === s.name)?.id]));
@@ -173,14 +184,20 @@ async function statusTags(cfg) {
   return tagIds(updated.available_tags || []);
 }
 
-// 状態のタグを付け替える（ほかのタグは残す。1つのスレッドに付けられるのは5つまで）。変えたら true
-async function setStatus(cfg, thread, key) {
+// 状態のタグを付け替えたあとのタグ（ほかのタグは残す。1つのスレッドに付けられるのは5つまで）。変わらなければ null
+async function nextTags(cfg, thread, key) {
   const ids = await statusTags(cfg);
-  if (!ids?.[key]) return false;
+  if (!ids?.[key]) return null;
   const all = Object.values(ids);
   const applied = thread.applied_tags || [];
   const next = [ids[key], ...applied.filter((id) => !all.includes(id))].slice(0, 5);
-  if (next.length === applied.length && next.every((id) => applied.includes(id))) return false;
+  return next.length === applied.length && next.every((id) => applied.includes(id)) ? null : next;
+}
+
+// 状態のタグを付け替える。閉じたスレッドはタグを変えられないので、呼ぶ前に開いておく。変えたら true
+async function setStatus(cfg, thread, key) {
+  const next = await nextTags(cfg, thread, key);
+  if (!next) return false;
   await discord(cfg, 'PATCH', `/channels/${thread.id}`, { applied_tags: next });
   thread.applied_tags = next;
   return true;
@@ -548,7 +565,7 @@ const tools = {
         status: {
           type: 'string',
           enum: Object.keys(STATUS),
-          description: 'Issue マップと同じ状態（ready＝着手できる、wip＝進行中、wait＝待ち、decision＝要相談）。渡すとスレッドのタグを合わせる。省くとタグは触らない',
+          description: 'Issue マップと同じ状態（ready＝着手できる、wip＝進行中、wait＝待ち、decision＝要相談、done＝完了）。渡すとスレッドのタグを合わせる。閉じた Issue では done のときだけ付ける。省くとタグは触らない',
         },
       },
       required: ['url', 'title', 'state'],
@@ -575,18 +592,24 @@ const tools = {
         actions.push('renamed');
       }
       if (a.state === 'closed') {
+        // 「完了」だけは閉じた Issue に付ける。もう閉じているスレッドは、一度開いて付けてから閉じ直す
+        let tagged = false;
+        if (a.status === 'done' && (await nextTags(cfg, thread, 'done'))) {
+          if (wasArchived && !actions.includes('renamed')) await unarchive(cfg, thread);
+          tagged = await setStatus(cfg, thread, 'done');
+          actions.push(`tagged:${STATUS.done.name}`);
+        }
         if (!wasArchived) {
           await say(cfg, thread, NEMU.issueClosed);
           actions.push('closed');
         }
-        if (!wasArchived || actions.includes('renamed')) await discord(cfg, 'PATCH', `/channels/${thread.id}`, { archived: true });
+        if (!wasArchived || actions.includes('renamed') || tagged) await discord(cfg, 'PATCH', `/channels/${thread.id}`, { archived: true });
       } else if (wasArchived) {
         // 書き込みが7日ないと Discord が自動で閉じるので、開き直しの知らせは Issue が開き直されたときだけ書く
         if (!actions.includes('renamed')) await unarchive(cfg, thread);
         if (a.action === 'reopened') await say(cfg, thread, NEMU.issueReopened);
         actions.push('reopened');
       }
-      // 閉じたスレッドはタグを変えられないので、開いている Issue だけ
       if (a.status && a.state !== 'closed' && (await setStatus(cfg, thread, a.status))) actions.push(`tagged:${STATUS[a.status].name}`);
       return { thread_id: thread.id, thread_url: threadUrl(ch.guild_id, thread.id), action: actions.join(',') || 'none' };
     },
