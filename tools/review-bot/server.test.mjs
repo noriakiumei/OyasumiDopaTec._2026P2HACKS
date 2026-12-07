@@ -223,6 +223,26 @@ test('Issue の動きは、その領域のスレッドに1行ずつ、メンシ�
   assert.match((await call('sync_issue', { url: PR, title: 't', state: 'open', action: 'opened' })).error, /Issue の URL ではない/);
 });
 
+test('領域のスレッドには、どの領域にも同じ「領域」タグが付く（無ければ1つだけ足す。人のタグは残す）', async () => {
+  const forum = channels.get(FORUM_ID);
+  forum.available_tags = [...(forum.available_tags || []), { id: '60', name: 'バグ', moderated: false, emoji_id: null, emoji_name: null }];
+  const tagName = (id) => channels.get(FORUM_ID).available_tags.find((t) => t.id === id)?.name;
+  const r = await call('sync_issue', { url: `${REPO}/issues/50`, title: 'BGM', state: 'open', action: 'opened', area: '発表' });
+  assert.deepEqual(channels.get(r.thread_id).applied_tags.map(tagName), ['領域']);
+  assert.ok(channels.get(FORUM_ID).available_tags.some((t) => t.name === 'バグ'));
+  // タグの無いまま閉じていた領域のスレッドにも、開いて付ける
+  const t = channels.get(threadId); // 「その他」
+  t.applied_tags = ['60'];
+  t.thread_metadata.archived = true;
+  await call('sync_issue', { url: `${REPO}/issues/51`, title: 'x', state: 'open', action: 'opened' });
+  assert.deepEqual(t.applied_tags.map(tagName), ['領域', 'バグ']);
+  assert.equal(channels.get(FORUM_ID).available_tags.filter((x) => x.name === '領域').length, 1);
+  assert.ok(!channels.get(FORUM_ID).available_tags.some((x) => x.name === '発表' || x.name === 'その他'));
+  const before = requests.length;
+  await call('sync_issue', { url: `${REPO}/issues/52`, title: 'y', state: 'open', action: 'opened' });
+  assert.ok(!requests.slice(before).some((x) => x === `PATCH /channels/${threadId}`)); // 付いていれば触らない
+});
+
 test('PR ができたら領域のスレッドに1行。領域はラベル、無ければ Closes の Issue のラベルから読む', async () => {
   ghRoutes.set(`GET ${API}/issues/30`, () => ({ labels: [{ name: '領域:声' }], user: { login: 'iuti' } }));
   ghRoutes.set(`GET ${API}/issues/31`, () => ({ labels: [], body: 'Closes #30', pull_request: {} }));

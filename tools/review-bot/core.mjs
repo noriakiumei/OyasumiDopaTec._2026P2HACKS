@@ -124,10 +124,11 @@ async function findThreadByUrl(cfg, url) {
   return null;
 }
 
-async function createThread(cfg, name, message) {
+async function createThread(cfg, name, message, appliedTags) {
   const ch = await channel(cfg);
   if (ch.type === FORUM) {
-    return discord(cfg, 'POST', `/channels/${cfg.channelId}/threads`, { name: clip(name, 100), auto_archive_duration: 10080, message });
+    const tags = appliedTags ? { applied_tags: appliedTags } : {};
+    return discord(cfg, 'POST', `/channels/${cfg.channelId}/threads`, { name: clip(name, 100), auto_archive_duration: 10080, message, ...tags });
   }
   const msg = await discord(cfg, 'POST', `/channels/${cfg.channelId}/messages`, message);
   return discord(cfg, 'POST', `/channels/${cfg.channelId}/messages/${msg.id}/threads`, { name: clip(name, 100), auto_archive_duration: 10080 });
@@ -156,8 +157,36 @@ const areaFromLabels = (labels) => {
 
 async function areaThread(cfg, area) {
   const name = areaName(area);
+  const tag = await areaTag(cfg);
   const found = (await threads(cfg)).find((t) => t.name === name);
-  return found || createThread(cfg, name, { content: NEMU.areaIntro(name), allowed_mentions: { parse: [] } });
+  if (!found) return createThread(cfg, name, { content: NEMU.areaIntro(name), allowed_mentions: { parse: [] } }, tag ? [tag] : undefined);
+  if (tag && !(found.applied_tags || []).includes(tag)) {
+    // 閉じたスレッドはタグを変えられないので開く。ほかのタグは残す（1つのスレッドに5つまで）
+    await unarchive(cfg, found);
+    found.applied_tags = [tag, ...(found.applied_tags || [])].slice(0, 5);
+    await discord(cfg, 'PATCH', `/channels/${found.id}`, { applied_tags: found.applied_tags });
+  }
+  return found;
+}
+
+// 領域のスレッドに付けるフォーラムのタグ「領域」（どの領域も同じ1つ）。Discord で「領域」タグを選んで絞り込むと、
+// 前の Issue ごとのスレッドを見ずに済む。タグがフォーラムに無ければ足す（人が付けたタグは消さない）。フォーラムでなければ null
+const AREA_TAG = '領域';
+async function areaTag(cfg) {
+  const name = AREA_TAG;
+  let ch = await channel(cfg);
+  if (ch.type !== FORUM) return null;
+  const find = (c) => (c.available_tags || []).find((t) => t.name === name)?.id;
+  if (find(ch)) return find(ch);
+  // 覚えているチャンネルは古いことがある（人がタグを足した・名前を変えた）。足す前に読み直す
+  ch = await discord(cfg, 'GET', `/channels/${cfg.channelId}`);
+  channelCache.set(cfg.channelId, ch);
+  if (find(ch)) return find(ch);
+  const keep = (ch.available_tags || []).map(({ id, name, moderated, emoji_id, emoji_name }) => ({ id, name, moderated, emoji_id, emoji_name }));
+  if (keep.length >= 20) return null; // フォーラムのタグは20個まで
+  const updated = await discord(cfg, 'PATCH', `/channels/${cfg.channelId}`, { available_tags: [...keep, { name, moderated: false }] });
+  channelCache.set(cfg.channelId, updated);
+  return find(updated) ?? null;
 }
 
 // Issue・PR の領域を GitHub のラベルから読む。PR にラベルが無ければ、本文の Closes #番号 の Issue から。読めなければ「その他」
