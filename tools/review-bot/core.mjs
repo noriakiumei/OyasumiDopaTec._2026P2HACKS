@@ -102,46 +102,25 @@ async function threads(cfg) {
 // GitHub の URL から Issue・PR の番号を読む
 const githubRef = parseGithubUrl;
 
-// スレッド名の決まり：Issue は「#12 タイトル」、PR がつながると「#12 タイトル（PR #13, #14）」、Issue の無い PR は「PR #13 タイトル」
-const PR_SUFFIX = /（PR (#\d+(?:, #\d+)*)）$/;
-const prsInName = (name) => (name.match(PR_SUFFIX)?.[1].match(/\d+/g) || []).map(Number);
-const baseName = (name) => name.replace(PR_SUFFIX, '');
-function nameFor(base, prs) {
-  const suffix = prs.length ? `（PR ${prs.map((n) => `#${n}`).join(', ')}）` : '';
-  return clip(base, 100 - suffix.length) + suffix;
-}
-function nameMatches(name, ref) {
-  if (ref.kind === 'issue') return new RegExp(`^#${ref.number}(\\s|（|$)`).test(name);
-  return new RegExp(`^PR #${ref.number}(\\s|$)`).test(name) || prsInName(name).includes(ref.number);
-}
-
 const STARTER_SCAN_LIMIT = 30; // Workers の1回あたりの外部リクエスト数（無料枠は50）に収める
 
-// PR・Issue の URL から、その件のスレッドを探す。まずスレッド名で、無ければ最初のメッセージに書いた URL で照らす
+// URL からスレッドを探す。GitHub の Issue・PR なら、その領域のスレッド（無ければ立てる）。
+// ほかの URL（ドキュメントなど）は、最初のメッセージにその URL を書いたスレッドを探す
 async function findThreadByUrl(cfg, url) {
-  const list = await threads(cfg);
   const ref = githubRef(url);
-  if (ref) {
-    const t = list.find((x) => nameMatches(x.name, ref));
-    if (t) return t;
-  }
+  if (ref) return areaThread(cfg, await areaOf(cfg, ref));
+  const list = await threads(cfg);
   for (const t of list.slice(0, STARTER_SCAN_LIMIT)) {
     const first = await starter(cfg, t);
-    if (first?.content.split('\n').some((line) => line.split(/\s+/).includes(url))) return t;
+    if (first && new RegExp(`${url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w/])`).test(first.content)) return t;
   }
   return null;
 }
 
-// Issue 番号からスレッドを探す（スレッド名だけで探す）
-async function findIssueThread(cfg, number) {
-  return (await threads(cfg)).find((t) => nameMatches(t.name, { kind: 'issue', number })) || null;
-}
-
-async function createThread(cfg, name, message, appliedTags) {
+async function createThread(cfg, name, message) {
   const ch = await channel(cfg);
   if (ch.type === FORUM) {
-    const tags = appliedTags ? { applied_tags: appliedTags } : {};
-    return discord(cfg, 'POST', `/channels/${cfg.channelId}/threads`, { name: clip(name, 100), auto_archive_duration: 10080, message, ...tags });
+    return discord(cfg, 'POST', `/channels/${cfg.channelId}/threads`, { name: clip(name, 100), auto_archive_duration: 10080, message });
   }
   const msg = await discord(cfg, 'POST', `/channels/${cfg.channelId}/messages`, message);
   return discord(cfg, 'POST', `/channels/${cfg.channelId}/messages/${msg.id}/threads`, { name: clip(name, 100), auto_archive_duration: 10080 });
@@ -150,57 +129,42 @@ async function createThread(cfg, name, message, appliedTags) {
 const say = (cfg, thread, content, allowed_mentions = { parse: [] }) =>
   discord(cfg, 'POST', `/channels/${thread.id}/messages`, { content: clip(content, 2000), allowed_mentions });
 
-// ---------- 状態タグ ----------
-// Issue のスレッドに、Issue マップ（pre-06 の tools/issue-canvas）と同じ状態のタグを1つ付ける。状態は呼ぶ側（GitHub Actions）が決める。
-// Discord の絞り込みは「選んだタグのどれかが付いた投稿」を出すだけで除外ができないので、「待ち」を外して見たいときは
-// 「着手できる」「進行中」「要相談」を選ぶ。タグがフォーラムに無ければ足す（名前で探すので、人が名前を変えたらここも変える）
-// 「完了」は Issue が完了で閉じたときに付ける（やらないで閉じたときは付けない）
-export const STATUS = {
-  ready: { name: '着手できる', emoji: '🟢' },
-  wip: { name: '進行中', emoji: '🔨' },
-  wait: { name: '待ち', emoji: '⏳' },
-  decision: { name: '要相談', emoji: '💬' },
-  done: { name: '完了', emoji: '✅' },
+// 閉じたスレッドでも開いてから書く
+async function post(cfg, thread, content, allowed_mentions) {
+  await unarchive(cfg, thread);
+  return say(cfg, thread, content, allowed_mentions);
+}
+
+// ---------- 領域のスレッド ----------
+// Issue・PR の動きとレビュー依頼は、Issue ごとではなく「領域:◯◯」ラベルごとのスレッドに流す（12/8 こうのすけ。
+// Issue がすぐ閉じるので、Issue ごとのスレッドでは話がたまらない）。スレッド名はラベルの「領域:」を外したもの。
+// 領域ラベルが無ければ「その他」。スレッドが無ければ立てる
+export const AREA_PREFIX = '領域:';
+export const DEFAULT_AREA = 'その他';
+const areaName = (area) => String(area || '').replace(AREA_PREFIX, '').trim() || DEFAULT_AREA;
+const areaFromLabels = (labels) => {
+  const l = (labels || []).map((x) => (typeof x === 'string' ? x : x?.name)).find((n) => n?.startsWith(AREA_PREFIX));
+  return l ? areaName(l) : null;
 };
 
-const tagIds = (tags) => Object.fromEntries(Object.entries(STATUS).map(([k, s]) => [k, tags.find((t) => t.name === s.name)?.id]));
-
-// 状態 → タグ ID。フォーラムでなければ null
-async function statusTags(cfg) {
-  let ch = await channel(cfg);
-  if (ch.type !== FORUM) return null;
-  const missingIn = (tags) => Object.values(STATUS).filter((s) => !tags.some((t) => t.name === s.name));
-  if (!missingIn(ch.available_tags || []).length) return tagIds(ch.available_tags);
-  // 覚えているチャンネルは古いことがある（人がタグを足した・名前を変えた）。足す前に読み直して、人のタグを消さない
-  ch = await discord(cfg, 'GET', `/channels/${cfg.channelId}`);
-  channelCache.set(cfg.channelId, ch);
-  const tags = ch.available_tags || [];
-  const missing = missingIn(tags);
-  if (!missing.length) return tagIds(tags);
-  const keep = tags.map(({ id, name, moderated, emoji_id, emoji_name }) => ({ id, name, moderated, emoji_id, emoji_name }));
-  const add = missing.map((s) => ({ name: s.name, emoji_name: s.emoji, moderated: false }));
-  const updated = await discord(cfg, 'PATCH', `/channels/${cfg.channelId}`, { available_tags: [...keep, ...add] });
-  channelCache.set(cfg.channelId, updated);
-  return tagIds(updated.available_tags || []);
+async function areaThread(cfg, area) {
+  const name = areaName(area);
+  const found = (await threads(cfg)).find((t) => t.name === name);
+  return found || createThread(cfg, name, { content: NEMU.areaIntro(name), allowed_mentions: { parse: [] } });
 }
 
-// 状態のタグを付け替えたあとのタグ（ほかのタグは残す。1つのスレッドに付けられるのは5つまで）。変わらなければ null
-async function nextTags(cfg, thread, key) {
-  const ids = await statusTags(cfg);
-  if (!ids?.[key]) return null;
-  const all = Object.values(ids);
-  const applied = thread.applied_tags || [];
-  const next = [ids[key], ...applied.filter((id) => !all.includes(id))].slice(0, 5);
-  return next.length === applied.length && next.every((id) => applied.includes(id)) ? null : next;
-}
-
-// 状態のタグを付け替える。閉じたスレッドはタグを変えられないので、呼ぶ前に開いておく。変えたら true
-async function setStatus(cfg, thread, key) {
-  const next = await nextTags(cfg, thread, key);
-  if (!next) return false;
-  await discord(cfg, 'PATCH', `/channels/${thread.id}`, { applied_tags: next });
-  thread.applied_tags = next;
-  return true;
+// Issue・PR の領域を GitHub のラベルから読む。PR にラベルが無ければ、本文の Closes #番号 の Issue から。読めなければ「その他」
+async function areaOf(cfg, ref) {
+  const repo = `/repos/${ref.owner}/${ref.repo}`;
+  const item = await github(cfg.github, 'GET', `${repo}/issues/${ref.number}`).catch(() => null); // PR も issues で読める
+  const own = areaFromLabels(item?.labels);
+  if (own || !item?.pull_request) return own || DEFAULT_AREA;
+  for (const [, n] of String(item.body || '').matchAll(CLOSES)) {
+    const issue = await github(cfg.github, 'GET', `${repo}/issues/${n}`).catch(() => null);
+    const area = areaFromLabels(issue?.labels);
+    if (area) return area;
+  }
+  return DEFAULT_AREA;
 }
 
 // thread 引数は、スレッド ID・Discord のスレッド URL・PR や Issue の URL のどれでもよい
@@ -290,45 +254,14 @@ async function unarchive(cfg, thread) {
 
 export function requestText({ ids, kind, title, url, message, from, summary }) {
   const head = kind === 'consult' ? NEMU.consult : NEMU.review;
-  const by = from ? `（${from} より）` : '';
-  const ai = summary ? ['', NEMU.summaryHead, summary] : [];
+  const ref = githubRef(url);
+  const label = ref ? `${ref.kind === 'pr' ? 'PR ' : ''}#${ref.number}` : 'リンク';
+  const name = ref ? String(title).replace(new RegExp(`^(PR )?#${ref.number}\\s*`), '') : title;
+  const by = from ? `（${from}）` : '';
   return clip(
-    [`${ids.map((id) => `<@${id}>`).join(' ')} ${head}${by}`, url, '', `**${title}**`, ...ai, '', message.trim(), '', NEMU.replyHere].join('\n'),
+    [`${ids.map((id) => `<@${id}>`).join(' ')} ${head} [${label}](<${url}>) ${name}${by}`, ...(summary ? [summary.trim()] : []), message.trim()].join('\n'),
     2000,
   );
-}
-
-function issueText(number, { url, title, author, body }) {
-  const excerpt = clip(
-    (body || '')
-      .replace(/<!--[\s\S]*?-->/g, '')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim(),
-    600,
-  );
-  return clip(
-    [`Issue #${number}${author ? `（${author} より）` : ''}`, url, '', `**${title}**`, ...(excerpt ? ['', excerpt] : []), '', NEMU.issueThread].join('\n'),
-    2000,
-  );
-}
-
-// PR を Issue のスレッドにつなぐ。つないだスレッドを返す
-async function linkPr(cfg, { number, url, title, author, issues }) {
-  const linked = [];
-  const numbers = [...new Set(issues.map((x) => Number(String(x).match(/(\d+)\D*$/)?.[1])).filter(Boolean))];
-  for (const n of numbers) {
-    const thread = await findIssueThread(cfg, n);
-    if (!thread) continue;
-    const prs = prsInName(thread.name);
-    if (!prs.includes(number)) {
-      await unarchive(cfg, thread);
-      await say(cfg, thread, [NEMU.prLinked(number, author, title), url].join('\n'));
-      await discord(cfg, 'PATCH', `/channels/${thread.id}`, { name: nameFor(baseName(thread.name), [...prs, number]) });
-      thread.name = nameFor(baseName(thread.name), [...prs, number]);
-    }
-    linked.push(thread);
-  }
-  return linked;
 }
 
 // PR のレビュー依頼では、PR を出した人と、つながっている Issue を立てた人も呼ぶ（#89）。
@@ -351,30 +284,30 @@ async function prPeople(cfg, ref, issueNumbers) {
 const issueNumberOf = (x) => Number(String(x ?? '').match(/(\d+)\D*$/)?.[1]) || null;
 
 // LLM の機能のファイル（digest.mjs など）に渡す、Discord を触る関数
-const kit = { discord, channel, threads, findIssueThread, createThread, say, unarchive, githubLogin, threadUrl };
+const kit = { discord, channel, threads, createThread, say, post, unarchive, githubLogin, threadUrl, areaThreadOf: async (cfg, ref) => areaThread(cfg, await areaOf(cfg, ref)) };
 
 const tools = {
   request_review: {
     description: (cfg) =>
       [
-        '人の確認が要るとき（マージ前のレビュー、要相談の判断）に、Discord で本人をメンションしてレビュー依頼を送り、その件のスレッドを開く。',
+        '人の確認が要るとき（マージ前のレビュー、要相談の判断）に、Discord で本人をメンションしてレビュー依頼を送る。',
+        'GitHub の PR・Issue なら、その領域（「領域:◯◯」ラベル。PR にラベルが無ければ Closes #番号 の Issue のラベル）のスレッドに書く。ほかの URL は、その URL のスレッドに書く（無ければ立てる）。',
         'PR のときは、to の人に加えて、つながっている Issue を立てた人と PR を出した人もメンションする（同じ人は1回だけ）。',
-        'その件のスレッドが既にあれば（Issue のスレッド、PR がつながった Issue のスレッドを含む）、新しく作らずそこに書く（「直したので見てほしい」など）。',
-        '通知が多いと無視されるので、確認が本当に要るときだけ使う。小さな質問は PR・Issue のコメントで聞く。',
-        '送ったら、返ってきた thread_url を PR か Issue のコメントに書いておく。',
+        '通知が多いと無視されるので、確認が本当に要るときだけ使う。小さな質問は PR・Issue のコメントで聞く。依頼文は短く（試し方と見てほしいことだけ）。',
         `呼べる人（GitHub のログイン名）: ${cfg ? Object.keys(cfg.members).join(', ') || '（未設定）' : '（未設定）'}。全員なら "all"。`,
       ].join(''),
     inputSchema: {
       type: 'object',
       properties: {
         to: { type: 'array', items: { type: 'string' }, description: '呼ぶ人の GitHub ログイン名。全員なら ["all"]' },
-        title: { type: 'string', description: '何の確認か。新しくスレッドを作るときの名前になる（例：ログイン画面）' },
-        url: { type: 'string', description: 'PR か Issue の URL。スレッドを探す鍵にもなる。PR なら、つながっている Issue のスレッドに書く' },
-        issue: { type: 'string', description: 'PR が対応する Issue の番号か URL（任意）。PR がまだ Issue のスレッドにつながっていなければ、ここでつなぐ' },
-        message: { type: 'string', description: '試し方（3手以内）と、見てほしいこと（1〜3点）。返事がほしい期限があれば書く' },
+        title: { type: 'string', description: '何の確認か（例：ログイン画面）。GitHub 以外の URL で新しくスレッドを作るときは、その名前になる' },
+        url: { type: 'string', description: 'PR か Issue の URL（ドキュメントなどの URL でもよい）' },
+        issue: { type: 'string', description: 'PR が対応する Issue の番号か URL（任意）。その Issue を立てた人もメンションする' },
+        area: { type: 'string', description: '書く領域（例：声）。省くと GitHub のラベルから決める' },
+        message: { type: 'string', description: '試し方と見てほしいことを、短く。返事がほしい期限があれば書く' },
         kind: { type: 'string', enum: ['review', 'consult'], description: 'review = レビュー依頼（既定）、consult = 相談' },
         from: { type: 'string', description: '頼んでいる人（AI を動かしている人の名前など）' },
-        summarize: { type: 'boolean', description: 'PR の差分を AI で3行に要約して添えるか（既定 true。PR の URL のときだけ）' },
+        summarize: { type: 'boolean', description: 'PR の差分を AI で3行に要約して添えるか（既定 false。PR の URL のときだけ）' },
       },
       required: ['to', 'title', 'url', 'message'],
     },
@@ -385,31 +318,25 @@ const tools = {
       // 要約に失敗しても、依頼そのものは送る
       let summary = null;
       let summaryError;
-      if (ref?.kind === 'pr' && cfg.llm && a.summarize !== false) {
+      if (ref?.kind === 'pr' && cfg.llm && a.summarize === true) {
         summary = await summarizePr(cfg, ref).catch((e) => ((summaryError = e.message), null));
       }
       const ch = await channel(cfg);
-      let thread = await findThreadByUrl(cfg, a.url);
-      if (!thread && ref?.kind === 'pr' && a.issue) {
-        thread = await linkPr(cfg, { number: ref.number, url: a.url, issues: [a.issue] }).then((r) => r[0] || null);
-      }
+      let thread = a.area ? await areaThread(cfg, a.area) : await findThreadByUrl(cfg, a.url);
       // PR なら Issue を立てた人と PR を出した人も呼ぶ。GitHub が読めなくても、to の人への依頼は送る
       let people = [];
       let peopleError;
       if (ref?.kind === 'pr') {
-        const hints = [issueNumberOf(a.issue), issueNumberOf(thread?.name.match(/^#(\d+)/)?.[1])].filter(Boolean);
-        people = await prPeople(cfg, ref, hints).catch((e) => ((peopleError = e.message), []));
+        people = await prPeople(cfg, ref, [issueNumberOf(a.issue)].filter(Boolean)).catch((e) => ((peopleError = e.message), []));
       }
       const { ids, found, notFound } = mentionsFor(cfg, [...(a.to || []), ...people]);
       const content = requestText({ ids, kind: a.kind, title: a.title, url: a.url, message: a.message, from: a.from, summary });
       const allowed_mentions = { users: ids };
       let created = false;
       if (thread) {
-        await unarchive(cfg, thread);
-        await say(cfg, thread, content, allowed_mentions);
+        await post(cfg, thread, content, allowed_mentions);
       } else {
-        const name = ref && !new RegExp(`#${ref.number}\\b`).test(a.title) ? `${ref.kind === 'pr' ? 'PR ' : ''}#${ref.number} ${a.title}` : a.title;
-        thread = await createThread(cfg, name, { content, allowed_mentions });
+        thread = await createThread(cfg, a.title, { content, allowed_mentions });
         created = true;
       }
       return {
@@ -421,7 +348,7 @@ const tools = {
         summary,
         ...(summaryError ? { summary_error: summaryError } : {}),
         ...(peopleError ? { mention_error: `Issue を立てた人・PR を出した人を GitHub から読めなかった：${peopleError}` } : {}),
-        next: 'thread_url を PR・Issue のコメントに書いておく。返事は read_replies で読む。',
+        next: '返事は inbox（PR・Issue の URL を渡す）で読む。',
       };
     },
   },
@@ -465,7 +392,7 @@ const tools = {
 
   inbox: {
     description: () =>
-      'まだ読んでいない人の返信だけを読む。作業を始めるときは、着手している Issue か PR の URL を thread に渡す（ほかの Issue のスレッドは読まない）。' +
+      'まだ読んでいない人の返信だけを読む。作業を始めるときは、着手している Issue か PR の URL を thread に渡す（その領域のスレッドを読む。ほかの領域は読まない）。' +
       '読んだら、いちばん新しい返信に 👀 を付けて既読にするので、次に呼ぶとその後の返信だけが返る。人にも AI が読んだことが見える。' +
       `thread を省くと、返信のある開いたスレッドを新しい順に ${INBOX_SCAN_LIMIT} 本まで見る（残りは skipped に出る）。`,
     inputSchema: {
@@ -532,19 +459,21 @@ const tools = {
   },
 
   close_review: {
-    description: () => 'レビュー依頼スレッドを閉じる（PR がマージされた、相談が決まったなど）。閉じる前に一言書ける。',
+    description: () =>
+      'レビュー依頼スレッドを閉じる（相談が決まったなど）。閉じる前に一言書ける。PR・Issue の URL を渡したときは、領域のスレッドはほかの件と共有なので閉じずに一言だけ書く。',
     inputSchema: {
       type: 'object',
       properties: {
         thread: { type: 'string', description: 'スレッド ID、スレッドの URL、または PR・Issue の URL' },
-        message: { type: 'string', description: '閉じる前に書く一言（例：マージされたので閉じるね）' },
+        message: { type: 'string', description: '閉じる前に書く一言（例：決まったので閉じるね）' },
       },
       required: ['thread'],
     },
     async run(cfg, a) {
       const thread = await resolveThread(cfg, a.thread);
+      if (a.message) await post(cfg, thread, a.message);
+      if (githubRef(a.thread)) return { thread_id: thread.id, closed: false, note: '領域のスレッドは閉じない' };
       await unarchive(cfg, thread);
-      if (a.message) await discord(cfg, 'POST', `/channels/${thread.id}/messages`, { content: clip(a.message, 2000), allowed_mentions: { parse: [] } });
       await discord(cfg, 'PATCH', `/channels/${thread.id}`, { archived: true });
       return { thread_id: thread.id, closed: true };
     },
@@ -552,7 +481,7 @@ const tools = {
 
   sync_issue: {
     description: () =>
-      'Issue のスレッドを Issue に合わせる。無ければ立て（メンションなし）、タイトルが変われば名前を変え、Issue が閉じたら閉じ、開き直したら開く。status を渡すと状態のタグも合わせる。ふだんは GitHub Actions が呼ぶ。',
+      'Issue の動きを、その領域のスレッドに1行で書く（作られた・担当が付いた・閉じた・開き直された・領域が変わった）。それ以外の action では何も書かない。ふだんは GitHub Actions が呼ぶ。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -560,80 +489,66 @@ const tools = {
         title: { type: 'string', description: 'Issue のタイトル' },
         state: { type: 'string', enum: ['open', 'closed'], description: 'Issue の状態' },
         author: { type: 'string', description: 'Issue を作った人の GitHub ログイン名' },
-        body: { type: 'string', description: 'Issue の本文（最初のほうだけ載せる）' },
-        action: { type: 'string', description: 'GitHub のイベントの action（opened・edited・closed・reopened・assigned など）' },
-        status: {
-          type: 'string',
-          enum: Object.keys(STATUS),
-          description: 'Issue マップと同じ状態（ready＝着手できる、wip＝進行中、wait＝待ち、decision＝要相談、done＝完了）。渡すとスレッドのタグを合わせる。閉じた Issue では done のときだけ付ける。省くとタグは触らない',
-        },
+        action: { type: 'string', description: 'GitHub のイベントの action（opened・assigned・closed・reopened・moved。moved は領域ラベルが付け替わったとき）' },
+        area: { type: 'string', description: '領域（「領域:◯◯」ラベルの◯◯）。省くと「その他」' },
+        assignee: { type: 'string', description: 'action が assigned のとき、付いた担当の GitHub ログイン名' },
+        reason: { type: 'string', description: '閉じた理由（GitHub の state_reason：completed・not_planned・duplicate）' },
       },
       required: ['url', 'title', 'state'],
     },
     async run(cfg, a) {
       const ref = githubRef(a.url);
       if (ref?.kind !== 'issue') throw new Error(`Issue の URL ではない: ${a.url}`);
+      const n = ref.number;
+      const dropped = a.reason === 'not_planned' || a.reason === 'duplicate';
+      const line = {
+        opened: () => NEMU.issueOpened(n, a.url, a.title, a.author),
+        assigned: () => a.state === 'open' && a.assignee && NEMU.issueAssigned(n, a.url, a.title, a.assignee),
+        closed: () => (dropped ? NEMU.issueDropped : NEMU.issueDone)(n, a.url, a.title),
+        reopened: () => NEMU.issueReopened(n, a.url, a.title),
+        moved: () => a.state === 'open' && NEMU.issueMoved(n, a.url, a.title),
+      }[a.action]?.();
+      if (!line) return { thread_id: null, action: 'none' };
       const ch = await channel(cfg);
-      let thread = await findIssueThread(cfg, ref.number);
-      const base = `#${ref.number} ${a.title}`;
-      if (a.status && !STATUS[a.status]) throw new Error(`status は ${Object.keys(STATUS).join('・')} のどれか: ${a.status}`);
-      if (!thread) {
-        if (a.state === 'closed') return { thread_id: null, action: 'none' };
-        const tag = a.status ? (await statusTags(cfg))?.[a.status] : null;
-        thread = await createThread(cfg, base, { content: issueText(ref.number, a), allowed_mentions: { parse: [] } }, tag ? [tag] : undefined);
-        return { thread_id: thread.id, thread_url: threadUrl(ch.guild_id, thread.id), action: 'created' };
-      }
-      const actions = [];
-      const wasArchived = Boolean(thread.thread_metadata?.archived);
-      const name = nameFor(base, prsInName(thread.name));
-      if (thread.name !== name) {
-        await unarchive(cfg, thread); // 閉じたスレッドは名前を変えられない
-        await discord(cfg, 'PATCH', `/channels/${thread.id}`, { name });
-        actions.push('renamed');
-      }
-      if (a.state === 'closed') {
-        // 「完了」だけは閉じた Issue に付ける。もう閉じているスレッドは、一度開いて付けてから閉じ直す
-        let tagged = false;
-        if (a.status === 'done' && (await nextTags(cfg, thread, 'done'))) {
-          if (wasArchived && !actions.includes('renamed')) await unarchive(cfg, thread);
-          tagged = await setStatus(cfg, thread, 'done');
-          actions.push(`tagged:${STATUS.done.name}`);
-        }
-        if (!wasArchived) {
-          await say(cfg, thread, NEMU.issueClosed);
-          actions.push('closed');
-        }
-        if (!wasArchived || actions.includes('renamed') || tagged) await discord(cfg, 'PATCH', `/channels/${thread.id}`, { archived: true });
-      } else if (wasArchived) {
-        // 書き込みが7日ないと Discord が自動で閉じるので、開き直しの知らせは Issue が開き直されたときだけ書く
-        if (!actions.includes('renamed')) await unarchive(cfg, thread);
-        if (a.action === 'reopened') await say(cfg, thread, NEMU.issueReopened);
-        actions.push('reopened');
-      }
-      if (a.status && a.state !== 'closed' && (await setStatus(cfg, thread, a.status))) actions.push(`tagged:${STATUS[a.status].name}`);
-      return { thread_id: thread.id, thread_url: threadUrl(ch.guild_id, thread.id), action: actions.join(',') || 'none' };
+      const thread = await areaThread(cfg, a.area);
+      await post(cfg, thread, line);
+      return { thread_id: thread.id, thread_url: threadUrl(ch.guild_id, thread.id), area: areaName(a.area), action: a.action };
     },
   },
 
   link_pr: {
     description: () =>
-      'PR を、対応する Issue のスレッドにつなぐ。スレッド名に PR 番号を足し、PR ができたことを書く。以後 PR の URL でもそのスレッドが見つかる。ふだんは GitHub Actions が呼ぶ。',
+      'PR の動きを、その領域のスレッドに1行で書く（PR ができた、Issue につながっていない PR がマージされた）。ふだんは GitHub Actions が呼ぶ。',
     inputSchema: {
       type: 'object',
       properties: {
         url: { type: 'string', description: 'PR の URL' },
         title: { type: 'string', description: 'PR のタイトル' },
         author: { type: 'string', description: 'PR を作った人の GitHub ログイン名' },
-        issues: { type: 'array', items: { type: 'string' }, description: 'つなぐ Issue の番号か URL（本文の Closes #番号 など）' },
+        issues: { type: 'array', items: { type: 'string' }, description: 'つながる Issue の番号か URL（本文の Closes #番号 など）' },
+        area: { type: 'string', description: '領域（PR か、つながる Issue の「領域:◯◯」ラベル）。省くと GitHub のラベルから決める' },
+        action: { type: 'string', description: 'opened（既定）か closed' },
+        merged: { type: 'boolean', description: 'action が closed のとき、マージされたか' },
       },
-      required: ['url', 'issues'],
+      required: ['url'],
     },
     async run(cfg, a) {
       const ref = githubRef(a.url);
       if (ref?.kind !== 'pr') throw new Error(`PR の URL ではない: ${a.url}`);
+      const issues = [...new Set((a.issues || []).map(issueNumberOf).filter(Boolean))];
+      const action = a.action || 'opened';
+      // Issue につながった PR は、マージで Issue が閉じたときに ✅ が出るので、ここでは書かない
+      const line =
+        action === 'opened'
+          ? NEMU.prOpened(ref.number, a.url, a.title || '', a.author, issues)
+          : action === 'closed' && a.merged && !issues.length
+            ? NEMU.prMerged(ref.number, a.url, a.title || '')
+            : null;
+      if (!line) return { thread_id: null, action: 'none' };
       const ch = await channel(cfg);
-      const linked = await linkPr(cfg, { number: ref.number, url: a.url, title: a.title, author: a.author, issues: a.issues || [] });
-      return { linked: linked.map((t) => ({ thread_id: t.id, thread_url: threadUrl(ch.guild_id, t.id) })) };
+      const thread = await areaThread(cfg, a.area || (await areaOf(cfg, ref)));
+      await post(cfg, thread, line);
+      return { thread_id: thread.id, thread_url: threadUrl(ch.guild_id, thread.id), action };
     },
   },
 
@@ -697,9 +612,9 @@ const READ_ONLY = new Set(['list_reviews']); // read_replies と inbox は既読
 
 const INSTRUCTIONS =
   '人の確認が要るときに、Discord でその人に直接知らせて、返事を受け取るための道具。' +
-  'Issue ごとに Discord のスレッドがあり（GitHub Actions が立てる）、PR とレビュー依頼もそのスレッドに集まる。' +
+  'Discord のスレッドは「領域:◯◯」ラベルごとに1本あり、Issue・PR の動き（1行ずつ）とレビュー依頼がその領域のスレッドに集まる。' +
   'マージ前のレビューや「要相談」の判断のように、人が見ないと先に進めないときだけ request_review を使う。' +
-  '作業を始めるときは、着手している Issue か PR の URL を inbox に渡して、まだ読んでいない返信だけを確かめる（ほかの Issue のスレッドは読まない）。' +
+  '作業を始めるときは、着手している Issue か PR の URL を inbox に渡して、その領域のスレッドのまだ読んでいない返信だけを確かめる。' +
   '感想は Issue にするか PR で直す。';
 
 export async function handle(msg, env) {
