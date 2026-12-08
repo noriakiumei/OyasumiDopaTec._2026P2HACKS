@@ -286,6 +286,67 @@ async function unarchive(cfg, thread) {
   if (thread.thread_metadata?.archived) await discord(cfg, 'PATCH', `/channels/${thread.id}`, { archived: false });
 }
 
+// ---------- マージした PR のお片づけ ----------
+// PR がマージされたら、その PR についてネムが書いたほかのメッセージ（PR ができた・レビュー依頼・お試し版のリンクなど）を消し、
+// マージの1行（✅）だけ残す（12/9 こうのすけ）。消すのはネム自身の投稿だけ。人の投稿と、人が返信したネムの投稿は残す。
+// どの PR の話かは、本文の PR の URL か、お試し版（Releases の pr-<番号>）の URL で見分ける（どこにも記録しない）
+
+const TIDY_PAGES = 3; // 新しいほうから 300 件まで探す
+const TIDY_MAX_DELETE = 25; // Workers の1回あたりの外部リクエスト数（無料枠は50）に収める。残りはもう一度呼べば消える
+const BULK_DELETE_AGE = 13 * 24 * 60 * 60 * 1000; // まとめて消せるのは14日以内のメッセージだけ
+const DISCORD_EPOCH = 1420070400000n;
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// その PR を指す URL（PR そのもの、お試し版のダウンロード）
+const prUrlPattern = (ref) =>
+  new RegExp(`github\\.com/${escapeRe(ref.owner)}/${escapeRe(ref.repo)}/(?:pull/${ref.number}(?!\\d)|releases/download/pr-${ref.number}/)`, 'i');
+const isMergedLine = (content) => /^✅ \[PR #\d+\]/.test(content || '');
+
+let me = null;
+async function self(cfg) {
+  me ??= await discord(cfg, 'GET', '/users/@me');
+  return me;
+}
+
+const messageTime = (id) => Number((BigInt(id) >> 22n) + DISCORD_EPOCH);
+
+async function tidyPr(cfg, ref, thread) {
+  const bot = await self(cfg);
+  const pattern = prUrlPattern(ref);
+  const all = [];
+  let before = '';
+  for (let page = 0; page < TIDY_PAGES; page++) {
+    const batch = (await discord(cfg, 'GET', `/channels/${thread.id}/messages?limit=100${before}`)).slice().sort(byId).reverse();
+    all.push(...batch);
+    if (batch.length < 100) break;
+    before = `&before=${batch.at(-1).id}`;
+  }
+  const replied = new Set(all.filter((m) => m.author?.id !== bot.id).map((m) => m.message_reference?.message_id).filter(Boolean));
+  const mine = all.filter((m) => m.author?.id === bot.id && m.id !== thread.id && pattern.test(m.content || '') && !isMergedLine(m.content));
+  const targets = mine.filter((m) => !replied.has(m.id));
+  const now = targets.slice(0, TIDY_MAX_DELETE);
+  if (now.length) await unarchive(cfg, thread);
+  let deleted = 0;
+  // ボットに「メッセージの管理」の権限があれば1回でまとめて消せる。無ければ1件ずつ（自分の投稿は権限なしで消せる）
+  const young = now.filter((m) => Date.now() - messageTime(m.id) < BULK_DELETE_AGE);
+  let rest = now;
+  if (young.length >= 2) {
+    const ok = await discord(cfg, 'POST', `/channels/${thread.id}/messages/bulk-delete`, { messages: young.map((m) => m.id) }).then(
+      () => true,
+      () => false,
+    );
+    if (ok) {
+      deleted += young.length;
+      rest = now.filter((m) => !young.includes(m));
+    }
+  }
+  for (const m of rest) {
+    await discord(cfg, 'DELETE', `/channels/${thread.id}/messages/${m.id}`);
+    deleted++;
+  }
+  return { deleted, kept_replied: mine.length - targets.length, remaining: targets.length - now.length };
+}
+
 // ---------- 道具 ----------
 
 export function requestText({ ids, kind, title, url, message, from, summary }) {
@@ -478,7 +539,8 @@ const tools = {
   },
 
   post_to_thread: {
-    description: () => 'レビュー依頼スレッドに書く（質問への答え、直したことの報告など）。mention を付けるとその人に通知が行く。',
+    description: () =>
+      'スレッドに書く（質問への答え、直したことの報告など）。mention を付けるとその人に通知が行く。thread に PR・Issue の URL を渡すと、その領域のスレッドに、先頭にその PR・Issue のリンクを付けて書く（本文に URL があれば付けない）。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -492,7 +554,12 @@ const tools = {
       const thread = await resolveThread(cfg, a.thread);
       const { ids, notFound } = mentionsFor(cfg, a.mention || []);
       await unarchive(cfg, thread);
-      const content = clip([ids.map((id) => `<@${id}>`).join(' '), a.message.trim()].filter(Boolean).join(' '), 2000);
+      // 領域のスレッドはほかの件と共有なので、PR・Issue の URL で書くときは、どの件か分かるよう先頭にリンクを付ける（本文にもうあれば付けない）。
+      // マージしたときに、この PR のメッセージとして見分けて消せるようにもなる
+      const ref = githubRef(a.thread);
+      const own = ref?.kind === 'pr' ? prUrlPattern(ref) : ref && new RegExp(`github\\.com/${escapeRe(ref.owner)}/${escapeRe(ref.repo)}/issues/${ref.number}(?!\\d)`, 'i');
+      const link = ref && !own.test(a.message) ? `[${ref.kind === 'pr' ? 'PR ' : ''}#${ref.number}](<${a.thread.trim()}>)` : '';
+      const content = clip([ids.map((id) => `<@${id}>`).join(' '), link, a.message.trim()].filter(Boolean).join(' '), 2000);
       const msg = await discord(cfg, 'POST', `/channels/${thread.id}/messages`, { content, allowed_mentions: { users: ids } });
       return { thread_id: thread.id, message_id: msg.id, not_found: notFound };
     },
@@ -558,7 +625,7 @@ const tools = {
 
   link_pr: {
     description: () =>
-      'PR の動きを、その領域のスレッドに1行で書く（PR ができた、Issue につながっていない PR がマージされた）。ふだんは GitHub Actions が呼ぶ。',
+      'PR の動きを、その領域のスレッドに1行で書く（PR ができた、マージされた）。マージされたら、その PR についてネムが書いたほかのメッセージを消して、マージの1行だけ残す。ふだんは GitHub Actions が呼ぶ。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -577,18 +644,38 @@ const tools = {
       if (ref?.kind !== 'pr') throw new Error(`PR の URL ではない: ${a.url}`);
       const issues = [...new Set((a.issues || []).map(issueNumberOf).filter(Boolean))];
       const action = a.action || 'opened';
-      // Issue につながった PR は、マージで Issue が閉じたときに ✅ が出るので、ここでは書かない
+      const merged = action === 'closed' && a.merged === true;
       const line =
-        action === 'opened'
-          ? NEMU.prOpened(ref.number, a.url, a.title || '', a.author, issues)
-          : action === 'closed' && a.merged && !issues.length
-            ? NEMU.prMerged(ref.number, a.url, a.title || '')
-            : null;
+        action === 'opened' ? NEMU.prOpened(ref.number, a.url, a.title || '', a.author, issues) : merged ? NEMU.prMerged(ref.number, a.url, a.title || '', issues) : null;
       if (!line) return { thread_id: null, action: 'none' };
       const ch = await channel(cfg);
       const thread = await areaThread(cfg, a.area || (await areaOf(cfg, ref)));
       await post(cfg, thread, line);
-      return { thread_id: thread.id, thread_url: threadUrl(ch.guild_id, thread.id), action };
+      // マージしたら、その PR のほかのメッセージを消す。消せなくても、マージの1行は書いたので成功にする
+      const tidy = merged ? await tidyPr(cfg, ref, thread).catch((e) => ({ error: e.message })) : undefined;
+      return { thread_id: thread.id, thread_url: threadUrl(ch.guild_id, thread.id), action, ...(tidy ? { tidy } : {}) };
+    },
+  },
+
+  tidy_pr: {
+    description: () =>
+      'マージ済みの PR について、ネムが領域のスレッドに書いたメッセージ（PR ができた・レビュー依頼・お試し版のリンクなど）を消す。マージの1行（✅）、人の投稿、人が返信したメッセージは残す。' +
+      `マージすると link_pr が自動でするので、ふだんは要らない。前の分を片づけるときや、1回で消しきれなかった（remaining が 0 でない）ときに使う。1回に ${TIDY_MAX_DELETE} 件まで。`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'マージ済みの PR の URL' },
+        area: { type: 'string', description: '探す領域（例：声）。省くと GitHub のラベルから決める' },
+      },
+      required: ['url'],
+    },
+    async run(cfg, a) {
+      const ref = githubRef(a.url);
+      if (ref?.kind !== 'pr') throw new Error(`PR の URL ではない: ${a.url}`);
+      const pr = await github(cfg.github, 'GET', `/repos/${ref.owner}/${ref.repo}/pulls/${ref.number}`);
+      if (!pr.merged_at) throw new Error(`PR #${ref.number} はまだマージされていない。マージされた PR だけ片づける`);
+      const thread = await areaThread(cfg, a.area || (await areaOf(cfg, ref)));
+      return { thread_id: thread.id, ...(await tidyPr(cfg, ref, thread)) };
     },
   },
 

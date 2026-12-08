@@ -28,7 +28,7 @@ export const NEMU = {
   issueMoved: (n, url, title) => `📦 [#${n}](<${url}>) ${title}（ここに移動）`,
   prOpened: (n, url, title, by, issues) =>
     `🔀 [PR #${n}](<${url}>) ${title}${by ? `（${by}）` : ''}${issues.length ? ` → ${issues.map((i) => `#${i}`).join(' ')}` : ''}`,
-  prMerged: (n, url, title) => `✅ [PR #${n}](<${url}>) ${title}`,
+  prMerged: (n, url, title, issues = []) => `✅ [PR #${n}](<${url}>) ${title}${issues.length ? ` → ${issues.map((i) => `#${i}`).join(' ')}` : ''}`,
   splitDone: (n, url, count, where) => `🧩 [#${n}](<${url}>) サブタスク案 ${count} 個 → ${where}`,
 
   // ダイジェストの場所
