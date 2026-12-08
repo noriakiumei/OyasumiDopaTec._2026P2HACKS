@@ -70,6 +70,13 @@ export const discord = createServer(async (req, res) => {
     res.writeHead(204);
     return res.end();
   }
+  if ((m = p.match(/^\/channels\/(\d+)\/messages\/(\d+)$/)) && req.method === 'PATCH') {
+    const msg = (messages.get(m[1]) || []).find((x) => x.id === m[2]);
+    if (!msg) return send(404, { message: 'Unknown Message' });
+    if (msg.author.id !== BOT.id) return send(403, { message: 'Cannot edit a message authored by another user' });
+    msg.content = body.content;
+    return send(200, msg);
+  }
   if ((m = p.match(/^\/channels\/(\d+)\/messages\/(\d+)$/)) && req.method === 'DELETE') {
     const list = messages.get(m[1]) || [];
     const msg = list.find((x) => x.id === m[2]);

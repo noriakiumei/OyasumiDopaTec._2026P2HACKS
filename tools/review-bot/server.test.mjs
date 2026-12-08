@@ -288,7 +288,7 @@ test('PR がマージされたら、その PR のネムのメッセージを消�
   addMessage(t, ume, { content: 'こう思う', message_reference: { message_id: asked } });
 
   const r = await call('link_pr', { url: `${REPO}/pull/61`, title: '片づけ', area: '片づけ', issues: ['60'], action: 'closed', merged: true });
-  assert.deepEqual(r.tidy, { deleted: 4, kept_replied: 1, remaining: 0 });
+  assert.deepEqual(r.tidy, { prs: ['oyasumidopatec._2026p2hacks#61'], not_merged: [], unchecked: [], converted: [], deleted: 4, kept_replied: 1, remaining: 0 });
   const left = messages.get(t).map((m) => m.content);
   assert.deepEqual(left.slice(1), [
     `🆕 [#60](<${REPO}/issues/60>) 片づけ`,
@@ -303,24 +303,51 @@ test('PR がマージされたら、その PR のネムのメッセージを消�
   assert.ok(requests.some((x) => x === `POST /channels/${t}/messages/bulk-delete`));
 });
 
-test('tidy_pr はマージ済みの PR だけ片づける。権限があればまとめて消す', async () => {
+test('tidy_pr で前の分を片づける：領域のスレッドの PR を GitHub で確かめ、マージ済みだけ。✅ が無ければ「PR ができた」を書き換える', async () => {
+  for (const n of [71, 72, 73]) ghRoutes.set(`GET ${API}/issues/${n}`, () => ({ labels: [{ name: '領域:片づけ2' }], pull_request: {} }));
   ghRoutes.set(`GET ${API}/pulls/71`, () => ({ merged_at: null }));
-  assert.match((await call('tidy_pr', { url: `${REPO}/pull/71`, area: '片づけ2' })).error, /まだマージされていない/);
-  ghRoutes.set(`GET ${API}/pulls/72`, () => ({ merged_at: '2026-12-08T00:00:00Z' }));
-  ghRoutes.set(`GET ${API}/issues/72`, () => ({ labels: [{ name: '領域:片づけ2' }], pull_request: {} }));
-  const opened = await call('link_pr', { url: `${REPO}/pull/72`, title: 'まとめて', area: '片づけ2', issues: [] });
-  await call('post_to_thread', { thread: `${REPO}/pull/72`, message: 'push したよ' });
-  await call('post_to_thread', { thread: `${REPO}/pull/72`, message: 'もう1回' });
+  ghRoutes.set(`GET ${API}/pulls/72`, () => ({ merged_at: '2026-12-08T00:00:00Z', html_url: `${REPO}/pull/72`, title: 'まとめて', body: 'Closes #70' }));
+  ghRoutes.set(`GET ${API}/pulls/73`, () => ({ merged_at: '2026-12-08T00:00:00Z', html_url: `${REPO}/pull/73`, title: 'つながってない', body: '' }));
+  const t = (await call('link_pr', { url: `${REPO}/pull/71`, title: 'まだ', area: '片づけ2', issues: [] })).thread_id;
+  await call('post_to_thread', { thread: `${REPO}/pull/71`, message: 'push したよ' });
+  // 前の NEMU：Issue につながった PR はマージの1行を書かなかった
+  await call('link_pr', { url: `${REPO}/pull/72`, title: 'まとめて', area: '片づけ2', issues: ['70'] });
+  await call('request_review', { to: ['iuti'], title: 'まとめて', url: `${REPO}/pull/72`, area: '片づけ2', message: '見てね' });
+  await call('post_to_thread', { thread: `${REPO}/pull/72`, message: `🧪 [PR #72 のお試し版](<${REPO}/releases/download/pr-72/NEMU-pr72-setup.exe>)` });
+  await call('link_pr', { url: `${REPO}/pull/73`, title: 'つながってない', area: '片づけ2', issues: [] });
+  await call('post_to_thread', { thread: `${REPO}/pull/73`, message: '直したよ' });
+  addMessage(t, BOT, { content: `✅ [PR #73](<${REPO}/pull/73>) つながってない` });
+
+  assert.match((await call('tidy_pr', {})).error, /url（PR の URL）か area/);
+  assert.match((await call('tidy_pr', { url: `${REPO}/pull/71` })).error, /まだマージされていない/);
   perms.manageMessages = true;
   try {
     const n = requests.length;
-    const r = await call('tidy_pr', { url: `${REPO}/pull/72`, area: '片づけ2' });
-    assert.deepEqual(r, { thread_id: opened.thread_id, deleted: 3, kept_replied: 0, remaining: 0 });
-    assert.ok(!requests.slice(n).some((x) => x.startsWith('DELETE ')));
+    const r = await call('tidy_pr', { area: '片づけ2' });
+    assert.deepEqual(r, {
+      thread_id: t,
+      area: '片づけ2',
+      prs: ['oyasumidopatec._2026p2hacks#73', 'oyasumidopatec._2026p2hacks#72'],
+      not_merged: ['oyasumidopatec._2026p2hacks#71'],
+      unchecked: [],
+      converted: ['oyasumidopatec._2026p2hacks#72'],
+      deleted: 4,
+      kept_replied: 0,
+      remaining: 0,
+    });
+    assert.ok(!requests.slice(n).some((x) => x.startsWith('DELETE '))); // 権限があれば1回でまとめて消す
   } finally {
     perms.manageMessages = false;
   }
-  assert.equal(messages.get(opened.thread_id).length, 1); // 残るのは最初の投稿だけ
+  assert.deepEqual(messages.get(t).slice(1).map((m) => m.content), [
+    `🔀 [PR #71](<${REPO}/pull/71>) まだ`,
+    `[PR #71](<${REPO}/pull/71>) push したよ`,
+    `✅ [PR #72](<${REPO}/pull/72>) まとめて → #70`,
+    `✅ [PR #73](<${REPO}/pull/73>) つながってない`,
+  ]);
+  // もう一度呼んでも何も変わらない
+  const again = await call('tidy_pr', { area: '片づけ2' });
+  assert.equal(again.deleted + again.converted.length, 0);
 });
 
 test('PR のレビュー依頼は、Issue を立てた人と PR を出した人もメンションする（同じ人は1回）', async () => {
