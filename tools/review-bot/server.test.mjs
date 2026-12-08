@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 
-import { GUILD, FORUM_ID, BOT, channels, sent, messages, requests, addMessage, discord } from './fake-discord.mjs';
+import { GUILD, FORUM_ID, BOT, channels, sent, messages, requests, perms, addMessage, discord } from './fake-discord.mjs';
 import { githubApi, ghRoutes, ghRequests, listen } from './fake-apis.mjs';
 
 // ---------- MCP サーバーを動かす ----------
@@ -72,7 +72,7 @@ test('initialize と道具の一覧', async () => {
   proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
   const list = await rpc(proc, 'tools/list', {});
   const names = list.result.tools.map((t) => t.name);
-  assert.deepEqual(names, ['request_review', 'read_replies', 'inbox', 'post_to_thread', 'close_review', 'sync_issue', 'link_pr', 'post_digest', 'split_issue', 'list_reviews']);
+  assert.deepEqual(names, ['request_review', 'read_replies', 'inbox', 'post_to_thread', 'close_review', 'sync_issue', 'link_pr', 'tidy_pr', 'post_digest', 'split_issue', 'list_reviews']);
   assert.match(list.result.tools[0].description, /iuti, noriakiumei/);
 });
 
@@ -253,13 +253,136 @@ test('PR ができたら領域のスレッドに1行。領域はラベル、無�
   const n = ghRequests.length;
   await call('link_pr', { url: `${REPO}/pull/32`, title: 'UI', area: 'UI', issues: [] });
   assert.equal(ghRequests.length, n);
-  // Issue につながった PR のマージは書かない（Issue が閉じたときに書く）。つながっていない PR だけ書く
+  // マージせずに閉じたら書かない。マージしたら、Issue につながっていてもいなくても1行書く
   const before = sent.length;
-  assert.equal((await call('link_pr', { url: `${REPO}/pull/31`, area: '声', issues: ['30'], action: 'closed', merged: true })).action, 'none');
   assert.equal((await call('link_pr', { url: `${REPO}/pull/32`, area: 'UI', action: 'closed', merged: false })).action, 'none');
   assert.equal(sent.length, before);
+  await call('link_pr', { url: `${REPO}/pull/31`, title: '声をつなぐ', area: '声', issues: ['30'], action: 'closed', merged: true });
+  assert.equal(sent.at(-1).content, `✅ [PR #31](<${REPO}/pull/31>) 声をつなぐ → #30`);
   await call('link_pr', { url: `${REPO}/pull/32`, title: 'UI', area: 'UI', action: 'closed', merged: true });
   assert.equal(sent.at(-1).content, `✅ [PR #32](<${REPO}/pull/32>) UI`);
+});
+
+test('PR・Issue の URL でスレッドに書くと、先頭にその件のリンクが付く（本文にもうあれば付けない）', async () => {
+  await call('post_to_thread', { thread: `${REPO}/pull/41`, message: '直したので見てね' });
+  assert.equal(sent.at(-1).content, `[PR #41](<${REPO}/pull/41>) 直したので見てね`);
+  await call('post_to_thread', { thread: `${REPO}/pull/41`, message: `🧪 [PR #41 のお試し版](<${REPO}/releases/download/pr-41/NEMU-pr41-setup.exe>)` });
+  assert.ok(sent.at(-1).content.startsWith('🧪'));
+  await call('post_to_thread', { thread: `${REPO}/issues/40`, message: `[#40](<${REPO}/issues/40>) メモ` });
+  assert.equal(sent.at(-1).content, `[#40](<${REPO}/issues/40>) メモ`);
+});
+
+test('PR がマージされたら、その PR のネムのメッセージを消してマージの1行だけ残す（人の投稿・人が返信した投稿・ほかの PR は残す）', async () => {
+  ghRoutes.set(`GET ${API}/issues/61`, () => ({ labels: [{ name: '領域:片づけ' }], pull_request: {} }));
+  const opened = await call('link_pr', { url: `${REPO}/pull/61`, title: '片づけ', author: 'iuti', area: '片づけ', issues: ['60'] });
+  const t = opened.thread_id;
+  await call('sync_issue', { url: `${REPO}/issues/60`, title: '片づけ', state: 'open', action: 'opened', area: '片づけ' });
+  await call('request_review', { to: ['iuti'], title: '片づけ', url: `${REPO}/pull/61`, area: '片づけ', message: '見てね' });
+  await call('post_to_thread', { thread: `${REPO}/pull/61`, message: `🧪 [PR #61 のお試し版](<${REPO}/releases/download/pr-61/NEMU-pr61-setup.exe>)` });
+  await call('post_to_thread', { thread: `${REPO}/pull/61`, message: '直したよ' });
+  const asked = (await call('post_to_thread', { thread: `${REPO}/pull/61`, message: 'ここどう思う？' })).message_id;
+  await call('link_pr', { url: `${REPO}/pull/610`, title: '別の PR', area: '片づけ', issues: [] });
+  await call('post_to_thread', { thread: t, message: `よそのリポジトリ https://github.com/someone/else/pull/61` });
+  const ume = { id: '222', username: 'ume', bot: false };
+  addMessage(t, ume, { content: 'よさそう' });
+  addMessage(t, ume, { content: 'こう思う', message_reference: { message_id: asked } });
+
+  const r = await call('link_pr', { url: `${REPO}/pull/61`, title: '片づけ', area: '片づけ', issues: ['60'], action: 'closed', merged: true });
+  assert.deepEqual(r.tidy, { prs: ['oyasumidopatec._2026p2hacks#61'], not_merged: [], unchecked: [], converted: [], deleted: 4, kept_replied: 1, kept_open_pr: 0, remaining: 0 });
+  const left = messages.get(t).map((m) => m.content);
+  assert.deepEqual(left.slice(1), [
+    `🆕 [#60](<${REPO}/issues/60>) 片づけ`,
+    `[PR #61](<${REPO}/pull/61>) ここどう思う？`,
+    `🔀 [PR #610](<${REPO}/pull/610>) 別の PR`,
+    'よそのリポジトリ https://github.com/someone/else/pull/61',
+    'よさそう',
+    'こう思う',
+    `✅ [PR #61](<${REPO}/pull/61>) 片づけ → #60`,
+  ]);
+  // 権限が無いので、まとめて消すのは断られ、1件ずつ消した
+  assert.ok(requests.some((x) => x === `POST /channels/${t}/messages/bulk-delete`));
+});
+
+test('tidy_pr で前の分を片づける：領域のスレッドの PR を GitHub で確かめ、マージ済みだけ。✅ が無ければ「PR ができた」を書き換える', async () => {
+  for (const n of [71, 72, 73]) ghRoutes.set(`GET ${API}/issues/${n}`, () => ({ labels: [{ name: '領域:片づけ2' }], pull_request: {} }));
+  ghRoutes.set(`GET ${API}/pulls/71`, () => ({ merged_at: null }));
+  ghRoutes.set(`GET ${API}/pulls/72`, () => ({ merged_at: '2026-12-08T00:00:00Z', html_url: `${REPO}/pull/72`, title: 'まとめて', body: 'Closes #70' }));
+  ghRoutes.set(`GET ${API}/pulls/73`, () => ({ merged_at: '2026-12-08T00:00:00Z', html_url: `${REPO}/pull/73`, title: 'つながってない', body: '' }));
+  const t = (await call('link_pr', { url: `${REPO}/pull/71`, title: 'まだ', area: '片づけ2', issues: [] })).thread_id;
+  await call('post_to_thread', { thread: `${REPO}/pull/71`, message: 'push したよ' });
+  // 前の NEMU：Issue につながった PR はマージの1行を書かなかった
+  await call('link_pr', { url: `${REPO}/pull/72`, title: 'まとめて', area: '片づけ2', issues: ['70'] });
+  await call('request_review', { to: ['iuti'], title: 'まとめて', url: `${REPO}/pull/72`, area: '片づけ2', message: '見てね' });
+  await call('post_to_thread', { thread: `${REPO}/pull/72`, message: `🧪 [PR #72 のお試し版](<${REPO}/releases/download/pr-72/NEMU-pr72-setup.exe>)` });
+  await call('link_pr', { url: `${REPO}/pull/73`, title: 'つながってない', area: '片づけ2', issues: [] });
+  await call('post_to_thread', { thread: `${REPO}/pull/73`, message: '直したよ' });
+  addMessage(t, BOT, { content: `✅ [PR #73](<${REPO}/pull/73>) つながってない` });
+
+  assert.match((await call('tidy_pr', {})).error, /url（PR の URL）か area/);
+  assert.match((await call('tidy_pr', { url: `${REPO}/pull/71` })).error, /まだマージされていない/);
+  perms.manageMessages = true;
+  try {
+    const n = requests.length;
+    const r = await call('tidy_pr', { area: '片づけ2' });
+    assert.deepEqual(r, {
+      thread_id: t,
+      area: '片づけ2',
+      prs: ['oyasumidopatec._2026p2hacks#72', 'oyasumidopatec._2026p2hacks#73'],
+      not_merged: ['oyasumidopatec._2026p2hacks#71'],
+      unchecked: [],
+      converted: ['oyasumidopatec._2026p2hacks#72'],
+      deleted: 4,
+      kept_replied: 0,
+      kept_open_pr: 0,
+      remaining: 0,
+    });
+    assert.ok(!requests.slice(n).some((x) => x.startsWith('DELETE '))); // 権限があれば1回でまとめて消す
+  } finally {
+    perms.manageMessages = false;
+  }
+  assert.deepEqual(messages.get(t).slice(1).map((m) => m.content), [
+    `🔀 [PR #71](<${REPO}/pull/71>) まだ`,
+    `[PR #71](<${REPO}/pull/71>) push したよ`,
+    `✅ [PR #72](<${REPO}/pull/72>) まとめて → #70`,
+    `✅ [PR #73](<${REPO}/pull/73>) つながってない`,
+  ]);
+  // もう一度呼んでも何も変わらない
+  const again = await call('tidy_pr', { area: '片づけ2' });
+  assert.equal(again.deleted + again.converted.length, 0);
+});
+
+test('まだ開いている PR の URL も入った投稿は、マージした PR の片づけでも消さない', async () => {
+  ghRoutes.set(`GET ${API}/pulls/81`, () => ({ merged_at: '2026-12-08T00:00:00Z', html_url: `${REPO}/pull/81`, title: 'a', body: '' }));
+  ghRoutes.set(`GET ${API}/pulls/82`, () => ({ merged_at: null }));
+  const t = (await call('link_pr', { url: `${REPO}/pull/81`, title: 'a', area: '片づけ3', issues: [] })).thread_id;
+  await call('post_to_thread', { thread: t, message: `[PR #81](<${REPO}/pull/81>) と [PR #82](<${REPO}/pull/82>) をあわせて見てね` });
+  const r = await call('link_pr', { url: `${REPO}/pull/81`, title: 'a', area: '片づけ3', issues: [], action: 'closed', merged: true });
+  assert.equal(r.tidy.deleted, 1); // 🔀 だけ消す
+  assert.equal(r.tidy.kept_open_pr, 1);
+  assert.ok(messages.get(t).some((m) => m.content.includes('あわせて見てね')));
+});
+
+test('マージ済みの PR がたくさんあっても、呼ぶたびに進み、何回かで終わる', async () => {
+  const nums = Array.from({ length: 40 }, (_, i) => 200 + i);
+  let t;
+  for (const n of nums) {
+    ghRoutes.set(`GET ${API}/pulls/${n}`, () => ({ merged_at: '2026-12-08T00:00:00Z', html_url: `${REPO}/pull/${n}`, title: `p${n}`, body: '' }));
+    t = (await call('link_pr', { url: `${REPO}/pull/${n}`, title: `p${n}`, area: '片づけ4', issues: [] })).thread_id;
+    await call('post_to_thread', { thread: t, message: `[PR #${n}](<${REPO}/pull/${n}>) 直したよ` });
+  }
+  let calls = 0;
+  let last = messages.get(t).length;
+  for (;;) {
+    const r = await call('tidy_pr', { area: '片づけ4' });
+    calls++;
+    const now = messages.get(t).length;
+    if (!r.remaining && !r.unchecked.length && !r.prs.length && !r.converted.length) break;
+    assert.ok(r.deleted + r.converted.length > 0, `${calls} 回目で進まなかった`);
+    last = now;
+    assert.ok(calls < 10);
+  }
+  assert.deepEqual(messages.get(t).slice(1).map((m) => m.content), nums.map((n) => `✅ [PR #${n}](<${REPO}/pull/${n}>) p${n}`));
+  assert.ok(last >= 41);
 });
 
 test('PR のレビュー依頼は、Issue を立てた人と PR を出した人もメンションする（同じ人は1回）', async () => {
@@ -292,6 +415,6 @@ test('設定が無いときは、道具がエラーで設定の仕方を返す',
   const r = await call('list_reviews', {}, p);
   assert.match(r.error, /DISCORD_BOT_TOKEN と DISCORD_REVIEW_CHANNEL_ID が無い/);
   const list = await rpc(p, 'tools/list', {});
-  assert.equal(list.result.tools.length, 10);
+  assert.equal(list.result.tools.length, 11);
   p.kill();
 });

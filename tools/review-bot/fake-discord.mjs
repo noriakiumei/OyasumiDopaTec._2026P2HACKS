@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 export const GUILD = '1';
 export const FORUM_ID = '100';
 export const BOT = { id: '999', username: 'review-bot', bot: true };
-let nextId = 1000;
+let nextId = (BigInt(Date.now()) - 1420070400000n) << 22n; // 本物と同じ形の ID（作った時刻が読める）
 export const channels = new Map([[FORUM_ID, { id: FORUM_ID, type: 15, guild_id: GUILD, name: 'レビュー依頼' }]]);
 export const messages = new Map(); // チャンネル ID → メッセージの配列
 export const sent = []; // 送られたメッセージ（allowed_mentions を確かめる）
@@ -14,9 +14,10 @@ export const webhookEdits = []; // コマンドの返事の書き換え（{ toke
 export const webhookPosts = []; // コマンドの追いの投稿（{ token, body }）
 export let commands = [];
 export const requests = []; // 届いた問い合わせ（"GET /channels/…" の形）。回数を確かめる
+export const perms = { manageMessages: false }; // ボットに「メッセージの管理」があるか（まとめて消せるか）
 
 export function addMessage(channelId, author, body) {
-  const m = { id: String(nextId++), type: 0, author, content: body.content, timestamp: new Date().toISOString(), attachments: [], allowed_mentions: body.allowed_mentions };
+  const m = { id: String(nextId++), type: 0, author, content: body.content, timestamp: new Date().toISOString(), attachments: [], allowed_mentions: body.allowed_mentions, ...(body.message_reference ? { message_reference: body.message_reference } : {}) };
   if (!messages.has(channelId)) messages.set(channelId, []);
   messages.get(channelId).push(m);
   const t = channels.get(channelId);
@@ -58,6 +59,30 @@ export const discord = createServer(async (req, res) => {
     const name = decodeURIComponent(m[3]);
     msg.reactions = msg.reactions || [];
     if (!msg.reactions.some((r) => r.emoji.name === name)) msg.reactions.push({ emoji: { id: null, name }, me: true, count: 1 });
+    res.writeHead(204);
+    return res.end();
+  }
+  if (req.method === 'GET' && p === '/users/@me') return send(200, BOT);
+  if ((m = p.match(/^\/channels\/(\d+)\/messages\/bulk-delete$/)) && req.method === 'POST') {
+    if (!perms.manageMessages) return send(403, { message: 'Missing Permissions' });
+    const list = messages.get(m[1]) || [];
+    messages.set(m[1], list.filter((x) => !body.messages.includes(x.id)));
+    res.writeHead(204);
+    return res.end();
+  }
+  if ((m = p.match(/^\/channels\/(\d+)\/messages\/(\d+)$/)) && req.method === 'PATCH') {
+    const msg = (messages.get(m[1]) || []).find((x) => x.id === m[2]);
+    if (!msg) return send(404, { message: 'Unknown Message' });
+    if (msg.author.id !== BOT.id) return send(403, { message: 'Cannot edit a message authored by another user' });
+    msg.content = body.content;
+    return send(200, msg);
+  }
+  if ((m = p.match(/^\/channels\/(\d+)\/messages\/(\d+)$/)) && req.method === 'DELETE') {
+    const list = messages.get(m[1]) || [];
+    const msg = list.find((x) => x.id === m[2]);
+    if (!msg) return send(404, { message: 'Unknown Message' });
+    if (msg.author.id !== BOT.id && !perms.manageMessages) return send(403, { message: 'Missing Permissions' });
+    messages.set(m[1], list.filter((x) => x !== msg));
     res.writeHead(204);
     return res.end();
   }
