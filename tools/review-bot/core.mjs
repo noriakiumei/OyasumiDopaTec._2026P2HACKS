@@ -339,74 +339,115 @@ function prRefsIn(messages) {
   return [...seen.values()];
 }
 
-// thread の中で、ref の PR（ref が無ければ、スレッドに出てくる PR 全部）を片づける。merged: true なら GitHub を読まない
+// thread の中で、ref の PR（ref が無ければ、スレッドに出てくる PR 全部）を片づける。merged: true なら ref はマージ済みとして GitHub を読まない。
+// 1件ずつ「確かめる → 書き換える → 消す」まで済ませてから次へ進むので、問い合わせの上限で止まっても、次に呼べば続きから進む。
+// 古い PR から順に見る（古いほどマージ済みが多く、まだ開いている PR の確認に上限を使い切りにくい）
 async function tidy(cfg, thread, { ref, merged = false } = {}) {
   const bot = await self(cfg);
   const all = await recentMessages(cfg, thread);
   let used = 2;
+  let bulk = true; // まとめて消すのを断られたら、その回はもう試さない
+  let opened = false;
+  const open = async () => {
+    if (!opened) {
+      opened = true;
+      used++;
+      await unarchive(cfg, thread);
+    }
+  };
   const replied = new Set(all.filter((m) => m.author?.id !== bot.id).map((m) => m.message_reference?.message_id).filter(Boolean));
   const mine = all.filter((m) => m.author?.id === bot.id && m.id !== thread.id);
-  const refs = ref ? [ref] : prRefsIn(mine.filter((m) => !isMergedLine(m.content)));
-  const out = { prs: [], not_merged: [], unchecked: [], converted: [], deleted: 0, kept_replied: 0, remaining: 0 };
-  const doomed = new Map();
+  const key = (r) => `${r.owner}/${r.repo}#${r.number}`.toLowerCase();
   const name = (r) => `${r.repo}#${r.number}`;
-  for (const r of refs) {
-    let pr = null;
-    if (!merged) {
-      if (used >= TIDY_BUDGET) {
-        out.unchecked.push(name(r));
-        continue;
-      }
+  // マージ済みなら PR（merged で渡されたものは true）、マージしていなければ false、上限で確かめられなければ null
+  const state = new Map(ref && merged ? [[key(ref), true]] : []);
+  const mergedPr = async (r) => {
+    if (!state.has(key(r))) {
+      if (used >= TIDY_BUDGET) return null;
       used++;
-      pr = await github(cfg.github, 'GET', `/repos/${r.owner}/${r.repo}/pulls/${r.number}`).catch(() => null);
-      if (!pr?.merged_at) {
-        out.not_merged.push(name(r));
-        continue;
-      }
+      const pr = await github(cfg.github, 'GET', `/repos/${r.owner}/${r.repo}/pulls/${r.number}`).catch(() => null);
+      state.set(key(r), pr?.merged_at ? pr : false);
+    }
+    return state.get(key(r));
+  };
+  const refs = ref ? [ref] : prRefsIn(mine.filter((m) => !isMergedLine(m.content))).reverse();
+  const out = { prs: [], not_merged: [], unchecked: [], converted: [], deleted: 0, kept_replied: 0, kept_open_pr: 0, remaining: 0 };
+  const handled = new Set();
+  for (const r of refs) {
+    const pr = await mergedPr(r);
+    if (pr === null) {
+      out.unchecked.push(name(r));
+      continue;
+    }
+    if (!pr) {
+      out.not_merged.push(name(r));
+      continue;
     }
     const pattern = prUrlPattern(r);
     const list = mine.filter((m) => pattern.test(m.content || ''));
-    let rest = list.filter((m) => !isMergedLine(m.content));
-    out.kept_replied += rest.filter((m) => replied.has(m.id)).length;
-    rest = rest.filter((m) => !replied.has(m.id));
+    const hasMergedLine = list.some((m) => isMergedLine(m.content));
+    const doomed = [];
+    for (const m of list) {
+      if (isMergedLine(m.content) || handled.has(m.id)) continue;
+      handled.add(m.id);
+      if (replied.has(m.id)) {
+        out.kept_replied++;
+        continue;
+      }
+      // ほかの PR の URL も入っていれば、その PR も全部マージ済みのときだけ消す（開いている PR のレビュー依頼などを消さない）
+      let othersMerged = true;
+      for (const o of prRefsIn([m]).filter((x) => key(x) !== key(r))) {
+        const s = await mergedPr(o);
+        if (s === null) handled.delete(m.id); // 確かめられなかったので、次に呼んだときにまた見る
+        if (!s) {
+          othersMerged = false;
+          break;
+        }
+      }
+      if (!othersMerged) {
+        if (handled.has(m.id)) out.kept_open_pr++;
+        else out.remaining++;
+        continue;
+      }
+      doomed.push(m);
+    }
     // マージの1行が無ければ、「PR ができた」の1行を書き換えて残す
-    const opened = !list.some((m) => isMergedLine(m.content)) && pr && rest.find((m) => m.content.startsWith(`🔀 [PR #${r.number}]`));
-    if (opened && used < TIDY_BUDGET) {
+    const first = !hasMergedLine && typeof pr === 'object' && doomed.find((m) => m.content.startsWith(`🔀 [PR #${r.number}]`));
+    if (first && used < TIDY_BUDGET) {
+      await open();
       used++;
-      await unarchive(cfg, thread);
       const issues = [...new Set([...String(pr.body || '').matchAll(CLOSES)].map((x) => Number(x[1])))];
-      await discord(cfg, 'PATCH', `/channels/${thread.id}/messages/${opened.id}`, { content: NEMU.prMerged(r.number, pr.html_url, pr.title, issues) });
-      rest = rest.filter((m) => m !== opened);
+      await discord(cfg, 'PATCH', `/channels/${thread.id}/messages/${first.id}`, { content: NEMU.prMerged(r.number, pr.html_url, pr.title, issues) });
+      doomed.splice(doomed.indexOf(first), 1);
       out.converted.push(name(r));
     }
-    if (rest.length) out.prs.push(name(r));
-    for (const m of rest) doomed.set(m.id, m);
+    if (doomed.length) out.prs.push(name(r));
+    // ボットに「メッセージの管理」の権限があれば1回でまとめて消せる。無ければ1件ずつ（自分の投稿は権限なしで消せる）
+    let left = doomed;
+    const young = left.filter((m) => Date.now() - messageTime(m.id) < BULK_DELETE_AGE);
+    if (bulk && young.length >= 2 && used < TIDY_BUDGET) {
+      await open();
+      used++;
+      bulk = await discord(cfg, 'POST', `/channels/${thread.id}/messages/bulk-delete`, { messages: young.map((m) => m.id) }).then(
+        () => true,
+        () => false,
+      );
+      if (bulk) {
+        out.deleted += young.length;
+        left = left.filter((m) => !young.includes(m));
+      }
+    }
+    for (const m of left) {
+      if (used >= TIDY_BUDGET) {
+        out.remaining++;
+        continue;
+      }
+      await open();
+      used++;
+      await discord(cfg, 'DELETE', `/channels/${thread.id}/messages/${m.id}`);
+      out.deleted++;
+    }
   }
-  let left = [...doomed.values()];
-  if (left.length) {
-    used++;
-    await unarchive(cfg, thread);
-  }
-  // ボットに「メッセージの管理」の権限があれば100件ずつまとめて消せる。無ければ1件ずつ（自分の投稿は権限なしで消せる）
-  const young = left.filter((m) => Date.now() - messageTime(m.id) < BULK_DELETE_AGE);
-  for (let i = 0; young.length - i >= 2 && used < TIDY_BUDGET; i += 100) {
-    const chunk = young.slice(i, i + 100);
-    used++;
-    const ok = await discord(cfg, 'POST', `/channels/${thread.id}/messages/bulk-delete`, { messages: chunk.map((m) => m.id) }).then(
-      () => true,
-      () => false,
-    );
-    if (!ok) break;
-    out.deleted += chunk.length;
-    left = left.filter((m) => !chunk.includes(m));
-  }
-  for (const m of left) {
-    if (used >= TIDY_BUDGET) break;
-    used++;
-    await discord(cfg, 'DELETE', `/channels/${thread.id}/messages/${m.id}`);
-    out.deleted++;
-  }
-  out.remaining = doomed.size - out.deleted;
   return out;
 }
 
