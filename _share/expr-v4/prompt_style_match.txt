@@ -1,0 +1,19 @@
+$imagegen
+face_front.png is a render of the 3D model NEMU. Her eyes and mouth are flat 2D drawings on the face. eye_atlas_now.png and mouth_atlas_now.png show every eye and mouth drawing the model already uses.
+
+Make an expression sheet by editing face_front.png only. Keep the hair, clips, skin, blush, nose, face shape, lighting and camera exactly the same as face_front.png. Change only the eyes and the mouth. Draw the eyes in exactly the same style as eye_atlas_now.png: same size and position, same thick dark-purple upper lashes, pink concentric-circle iris with two white highlights. Draw mouths in the style of mouth_atlas_now.png (thin dark line, soft pink inside, one small fang allowed). No manga symbols outside the face, no ghosts, no anger marks, no drool, no text.
+
+Her personality: a dopamine-addicted, smug internet gremlin who lives on YouTube Shorts and gacha games, argues on X, uses 2channel slang, and is a genius programmer turned lazy bum. Expressions should feel cheeky and lazy rather than sweet, but stay cute and only a little exaggerated.
+
+Canvas 1536x1536, 3x3 grid of 512x512 cells, each cell is face_front.png scaled to 512x512 with only the eyes and mouth changed:
+1. Smug grin (doya): eyes half-lidded, mouth a lopsided smirk with a fang.
+2. Bored lazy stare (jito-me): flat half-lidded eyes, small flat mouth.
+3. Laughing at something online: eyes closed in happy arcs, wide open laughing mouth.
+4. Gacha lost: eyes looking down, slightly dull highlights, mouth a small wobbly line.
+5. Dopamine rush: star highlights in the iris, big open grin.
+6. Online argument: narrowed sharp eyes, toothy cocky grin.
+7. Tehepero: one eye winking, tongue out.
+8. Sleepy all-nighter: droopy half-closed eyes, small yawn.
+9. Surprised "it's here!": eyes wide open, mouth open small triangle.
+
+Save as out/expr_sheet_v4.png (PNG, 1536x1536).
