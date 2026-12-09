@@ -1,0 +1,3 @@
+Edit this image. Keep the exact same framing, size, perspective and the exact pixel position of every object. Do not move, redraw or restyle anything.
+Recolor ONLY these foreground objects to a flat solid magenta (#FF00FF) with no shading and crisp edges: the low cut-away partition walls between the rooms (their top edges and front faces), the outer front walls of the apartment cut-away, the balcony railing and balcony glass doors, the sofa, the dining table and dining chairs, the kitchen counter with sink and stove, the refrigerator, the entrance shoe cabinet.
+Paint everything else (floors, back walls, beds, desks, shelves, rugs, TV, plants, small items and the gray background) flat pure white (#FFFFFF).
