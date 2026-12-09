@@ -1,8 +1,0 @@
-Generate one image with the image generation tool and save it as out/sd-nelka-01.png (1536x1024, PNG, transparent background).
-
-A sprite sheet of NELKA (the androgynous older brother in the attached nelka-reference.png: short purple-to-blue gradient hair with an ahoge, invader and x hair pins, a quilted blanket cape with moon and star pattern, a cloud neck pillow, cloud slippers, purple eyes) drawn as a super-deformed chibi, about 2.5 heads tall, same art style and line weight as the attached nemu-reference.png so both look like the same series. 8 poses in a 4 x 2 grid, each pose centered in its own cell with lots of empty transparent space around it, no overlap, no cell borders, no text, no shadows on the ground.
-
-All poses are seen from the same isometric game camera (from the front-right, looking down about 30 degrees), so they can be placed into an isometric room illustration.
-Top row: 1. standing, idle, facing front-right, holding a laptop under one arm. 2. walking toward the front-right, left foot forward. 3. walking toward the front-right, right foot forward. 4. walking toward the back-left (seen from behind), mid-step.
-Bottom row: 5. sitting on an (invisible) chair at a desk seen from behind at three-quarter angle, studying, writing in a notebook. 6. lying on his back asleep under his cape like a blanket, eyes closed, neck pillow on. 7. standing at an (invisible) kitchen counter seen from behind at three-quarter angle, cooking with a frying pan, wearing a simple apron over the cape. 8. sitting on an (invisible) chair at a dining table, holding chopsticks and a bowl, gentle smile.
-Do not draw any furniture.
