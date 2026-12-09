@@ -1,0 +1,3 @@
+Edit the attached image out/house-day-01.png and save the result as out/house-night-01.png (same size 1536x1024, PNG, transparent background).
+
+Keep everything exactly the same: the same camera, the same block outline, every wall, every piece of furniture, every object in the same place and the same shape. Change only the lighting to late night: the room ambient becomes dark blue, the windows show a dark night sky, the ceiling lights of the LDK and NELKA's room are on with warm light pooling on the floor, NEMU's room is lit only by the glow of the three monitors (cyan, purple, pink) and the pink LED strip, the TV screen is off, the balcony is dark with a little moonlight. No people, no text.
