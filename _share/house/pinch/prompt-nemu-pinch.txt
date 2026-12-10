@@ -1,0 +1,6 @@
+Generate two images with the image generation tool and save them as out/nemu-pinch-01.png and out/nemu-pinch-02.png (1024x1024, PNG, transparent background).
+
+Use the attached sd-nemu-base-02.png as the character master: NEMU, the same super-deformed chibi (about 2.5 heads tall), same outfit, same colors, same line weight and art style. Draw her being picked up by the very top of her head: the hair at the crown is pinched between invisible fingers (do not draw a hand, a ring, a strap or a pin; the top of the hair is just pulled up into a small point). The pinch point is at the top center of the image, and the whole body hangs straight down from it, seen from the front (not isometric), centered, full body, nothing cut off.
+- 01 (calm hanging): arms hang loosely and slightly away from the body, legs dangle with the feet a little apart and toes pointing down, small surprised face with round eyes and a small open mouth, light blush.
+- 02 (shaken): the same hanging, but she is flailing: arms spread out, legs kicking apart, eyes squeezed shut like >< , mouth open in a wail, a few small sweat drops are NOT drawn (effects are added in the app).
+Both images must have the pinch point at exactly the same place (top center) and the same body size, so the app can swap them. Clean silhouette, no ground shadow, no background, no text.

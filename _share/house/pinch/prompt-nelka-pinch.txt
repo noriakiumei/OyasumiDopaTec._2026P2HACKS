@@ -1,0 +1,6 @@
+Generate two images with the image generation tool and save them as out/nelka-pinch-01.png and out/nelka-pinch-02.png (1024x1024, PNG, transparent background).
+
+Use the attached nelka-walk-01.png (the in-app chibi sprite sheet of NELKA) and nelka-reference.png as the character master: NELKA, the androgynous older brother, drawn as the same super-deformed chibi (about 2.5 heads tall) with the quilted moon-and-star blanket cape, cloud neck pillow, cloud slippers and purple-to-blue hair, same line weight and art style as the attached sd-nemu-base-02.png. Draw him being picked up by the very top of his head: the ahoge and hair at the crown are pinched between invisible fingers (do not draw a hand, a ring, a strap or a pin). The pinch point is at the top center of the image, and the whole body hangs straight down from it, seen from the front (not isometric), centered, full body, nothing cut off. The cape hangs down naturally.
+- 01 (calm hanging): arms hang loosely, legs dangle, a resigned gentle "oh well" face with half-closed eyes and a small smile.
+- 02 (shaken): the same hanging, but the cape flutters out, arms and legs spread, eyes squeezed shut, mouth open in surprise.
+Both images must have the pinch point at exactly the same place (top center) and the same body size, so the app can swap them. Clean silhouette, no ground shadow, no background, no text.
